@@ -4,6 +4,7 @@
 // - cron horaire : post quotidien et récap hebdomadaire, selon l'heure locale
 import { createBot } from './bot.js';
 import { readConfig } from './config.js';
+import { createCatalog } from './catalog.js';
 import { createDb } from './db.js';
 import { createDiscord, verifyInteraction } from './discord.js';
 
@@ -18,7 +19,7 @@ async function botFor(env) {
     throw err;
   });
   await schemaReady;
-  return { config, bot: createBot({ config, db, discord: createDiscord(config) }) };
+  return { config, bot: createBot({ config, db, discord: createDiscord(config), catalog: createCatalog(env.DB) }) };
 }
 
 const json = (data, status = 200) =>
@@ -42,7 +43,8 @@ export default {
 
     if (request.method === 'GET' && url.pathname === '/setup') {
       try {
-        return json({ ok: true, base: 'prête', ...(await app.bot.setup({ force: true })) });
+        const catalogue = await createCatalog(env.DB).count();
+        return json({ ok: true, base: 'prête', catalogue: catalogue ? `${catalogue} animes` : 'vide : lancez la GitHub Action « Catalogue AniList »', ...(await app.bot.setup({ force: true })) });
       } catch (err) {
         return json({ ok: false, base: 'prête', erreur: `Enregistrement des commandes impossible : ${err.message}` }, 500);
       }

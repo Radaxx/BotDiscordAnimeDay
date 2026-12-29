@@ -94,7 +94,7 @@ test('nom de fil limité à 100 caractères', () => {
 test('votes : un seul par membre, modifiable et annulable', async () => {
   const db = createDb(fakeD1());
   await db.setup();
-  const id = await db.createPost({ anilistId: 1, title: 'Test' });
+  const id = await db.createPost({ animeId: 1, title: 'Test' });
   await db.setVote(id, 'u1', 'liked');
   await db.setVote(id, 'u2', 'want');
   await db.setVote(id, 'u1', 'disliked');
@@ -103,7 +103,7 @@ test('votes : un seul par membre, modifiable et annulable', async () => {
   assert.equal(await db.removeVote(id, 'u1'), false);
   assert.deepEqual(await db.counts(id), { liked: 0, disliked: 0, want: 1, skip: 0 });
   assert.deepEqual((await db.watchlist('u2')).map((p) => p.title), ['Test']);
-  assert.ok((await db.postedAnilistIds()).has(1));
+  assert.ok((await db.postedAnimeIds()).has(1));
 });
 
 test('récap : % aimé parmi ceux qui ont vu', () => {

@@ -1,5 +1,6 @@
 // Configuration lue dans les variables et secrets du Worker (voir wrangler.toml)
-const REQUIRED = ['DISCORD_TOKEN', 'DISCORD_PUBLIC_KEY', 'DISCORD_APPLICATION_ID', 'DISCORD_GUILD_ID', 'DISCORD_CHANNEL_ID'];
+// L'id de l'application et celui du serveur sont facultatifs : le bot les déduit du token et du salon
+const REQUIRED = ['DISCORD_TOKEN', 'DISCORD_PUBLIC_KEY', 'DISCORD_CHANNEL_ID'];
 
 export function readConfig(env) {
   const missing = REQUIRED.filter((k) => !env[k]);
@@ -8,8 +9,8 @@ export function readConfig(env) {
   return {
     token: env.DISCORD_TOKEN,
     publicKey: env.DISCORD_PUBLIC_KEY,
-    applicationId: env.DISCORD_APPLICATION_ID,
-    guildId: env.DISCORD_GUILD_ID,
+    applicationId: env.DISCORD_APPLICATION_ID || null,
+    guildId: env.DISCORD_GUILD_ID || null,
     channelId: env.DISCORD_CHANNEL_ID,
     timezone: env.TIMEZONE || 'Europe/Paris',
     dailyHour: Number(env.DAILY_HOUR ?? 10),

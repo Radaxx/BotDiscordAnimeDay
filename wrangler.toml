@@ -13,12 +13,11 @@ enabled = true
 [[d1_databases]]
 binding = "DB"
 database_name = "anime-du-jour"
-# Remplacez par l'identifiant de votre base D1 (voir README)
-database_id = "REMPLACER_PAR_L_ID_DE_VOTRE_BASE_D1"
+database_id = "672c4f94-d33f-4280-81f5-c9149c001bbc"
 
 [vars]
-DISCORD_APPLICATION_ID = ""
-DISCORD_GUILD_ID = ""
+# L'id de l'application et celui du serveur sont déduits du token et du salon.
+# Vous pouvez les forcer avec DISCORD_APPLICATION_ID et DISCORD_GUILD_ID.
 DISCORD_CHANNEL_ID = "1572722969455763507"
 TIMEZONE = "Europe/Paris"
 DAILY_HOUR = "10"

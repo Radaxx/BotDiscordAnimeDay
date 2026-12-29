@@ -1,4 +1,3 @@
-import { getAnimeById, pickRandomAnime, searchAnime } from './anilist.js';
 import { COMMANDS } from './commands.js';
 import { localTime } from './config.js';
 import { CHOICES } from './db.js';
@@ -34,13 +33,29 @@ function readOptions(data) {
   return { subcommand, options, get: (name) => options.find((o) => o.name === name)?.value ?? null };
 }
 
-export function createBot({ config, db, discord }) {
-  async function postDailyAnime({ anilistId, auto = false } = {}) {
-    const media = anilistId
-      ? await getAnimeById(anilistId)
-      : await pickRandomAnime({ excludeIds: await db.postedAnilistIds(), minScore: config.minScore, poolSize: config.poolSize });
+export function createBot({ config, db, discord, catalog }) {
+  // Id de l'application et du serveur : configuration, sinon déduits une fois puis mémorisés en base
+  async function resolveIds() {
+    let applicationId = config.applicationId ?? (await db.getMeta('application_id'));
+    let guildId = config.guildId ?? (await db.getMeta('guild_id'));
+    if (!applicationId) {
+      applicationId = (await discord.getApplication()).id;
+      await db.setMeta('application_id', applicationId);
+    }
+    if (!guildId) {
+      guildId = (await discord.getChannel(config.channelId)).guild_id;
+      if (!guildId) throw new Error(`Le salon ${config.channelId} n'appartient à aucun serveur.`);
+      await db.setMeta('guild_id', guildId);
+    }
+    return { applicationId, guildId };
+  }
+
+  async function postDailyAnime({ animeId, auto = false } = {}) {
+    const media = animeId
+      ? await catalog.get(animeId)
+      : await catalog.random({ minScore: config.minScore, poolSize: config.poolSize });
     const title = displayTitle(media);
-    const postId = await db.createPost({ anilistId: media.id, title, color: media.coverImage?.color, siteUrl: media.siteUrl, auto });
+    const postId = await db.createPost({ animeId: media.id, title, color: media.coverImage?.color, siteUrl: media.siteUrl, auto });
 
     let message;
     try {
@@ -95,7 +110,7 @@ export function createBot({ config, db, discord }) {
           to: new Date(now),
           voters: await db.votersSince(from.getTime()),
           timeZone: config.timezone,
-          guildId: config.guildId,
+          guildId: (await resolveIds()).guildId,
         }),
       ],
     });
@@ -114,9 +129,10 @@ export function createBot({ config, db, discord }) {
     await db.setup();
     const wanted = JSON.stringify(COMMANDS);
     if (!force && (await db.getMeta('commands')) === wanted) return { commands: 'déjà à jour' };
-    await discord.registerGuildCommands(config.guildId, COMMANDS);
+    const { applicationId, guildId } = await resolveIds();
+    await discord.registerGuildCommands(applicationId, guildId, COMMANDS);
     await db.setMeta('commands', wanted);
-    return { commands: 'enregistrées' };
+    return { commands: 'enregistrées', application: applicationId, serveur: guildId };
   }
 
   // Appelé toutes les heures par le Cron Trigger ; décide selon l'heure locale
@@ -139,8 +155,8 @@ export function createBot({ config, db, discord }) {
     if (anilistId) return anilistId;
     if (!titre) return undefined;
     if (/^\d+$/.test(titre)) return Number(titre);
-    const [first] = await searchAnime(titre, { limit: 1 });
-    if (!first) throw new Error(`Aucun anime trouvé sur AniList pour « ${titre} ».`);
+    const [first] = await catalog.search(titre, { limit: 1 });
+    if (!first) throw new Error(`Aucun anime du catalogue ne correspond à « ${titre} ».`);
     return first.id;
   }
 
@@ -150,7 +166,7 @@ export function createBot({ config, db, discord }) {
     let choices = [];
     if (typed.length >= 2) {
       try {
-        const [results, posted] = await Promise.all([searchAnime(typed, { limit: 10 }), db.postedAnilistIds()]);
+        const [results, posted] = await Promise.all([catalog.search(typed, { limit: 10 }), db.postedAnimeIds()]);
         choices = results.map((m) => ({ name: autocompleteLabel(m, posted.has(m.id)), value: String(m.id) }));
       } catch (err) {
         console.error('[autocomplete]', err.message);
@@ -160,13 +176,22 @@ export function createBot({ config, db, discord }) {
   }
 
   // Les commandes d'admin peuvent dépasser 3 s : réponse différée puis mise à jour
+  // Cloudflare annule les tâches de fond après 30 s : on répond toujours avant
+  const DEFERRED_DEADLINE_MS = 25000;
   function deferred(interaction, ctx, work) {
+    let timer;
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('la commande a pris trop de temps. Réessayez dans un instant.')), DEFERRED_DEADLINE_MS);
+    });
     ctx.waitUntil(
-      work()
-        .then((content) => discord.editOriginal(interaction.token, { content }))
+      Promise.race([work(), deadline])
+        .finally(() => clearTimeout(timer))
+        .then((content) => discord.editOriginal(interaction.application_id, interaction.token, { content }))
         .catch((err) => {
           console.error('[commande]', err);
-          return discord.editOriginal(interaction.token, { content: `❌ Une erreur est survenue : ${err.message}` });
+          return discord.editOriginal(interaction.application_id, interaction.token, {
+            content: `❌ Une erreur est survenue : ${err.message}`,
+          });
         }),
     );
     return { type: ResponseType.DeferredChannelMessage, data: { flags: EPHEMERAL } };
@@ -188,8 +213,8 @@ export function createBot({ config, db, discord }) {
 
     if (name === 'anime' && opts.subcommand === 'poster') {
       return deferred(interaction, ctx, async () => {
-        const anilistId = await resolveAnimeOption(opts.get('titre'), opts.get('anilist_id'));
-        const { postId, title } = await postDailyAnime({ anilistId });
+        const animeId = await resolveAnimeOption(opts.get('titre'), opts.get('anilist_id'));
+        const { postId, title } = await postDailyAnime({ animeId });
         return `✅ Posté : **${title}** (#${postId}) dans <#${config.channelId}>.`;
       });
     }
@@ -208,7 +233,10 @@ export function createBot({ config, db, discord }) {
     const post = await db.getPost(Number(rawId));
 
     if (kind === 'vote') {
-      if (!post || !CHOICES.includes(choice)) return ephemeral("Ce vote n'est plus disponible.");
+      // Un bouton n'est valable que sur le message enregistré pour ce post
+      // (les anciens messages, postés avant la migration, ont des numéros réutilisés)
+      const fromOtherMessage = post?.message_id && interaction.message?.id && interaction.message.id !== post.message_id;
+      if (!post || fromOtherMessage || !CHOICES.includes(choice)) return ephemeral("Ce vote n'est plus disponible.");
       await db.setVote(post.id, userId, choice);
       // On confirme tout de suite ; les compteurs du post sont mis à jour en arrière-plan
       ctx.waitUntil(refreshButtons(post).catch((err) => console.error('[vote] Compteurs :', err.message)));
