@@ -7,30 +7,37 @@ import { InteractionType, ResponseType } from '../src/discord.js';
 import worker from '../src/worker.js';
 import { fakeD1 } from './fake-d1.js';
 
+// Fiche brute telle que renvoyée par Jikan (MyAnimeList)
 const FRIEREN = {
-  id: 154587,
-  siteUrl: 'https://anilist.co/anime/154587',
-  title: { romaji: 'Sousou no Frieren', english: "Frieren: Beyond Journey's End", native: '葬送のフリーレン' },
-  description: 'An elf mage.',
-  season: 'FALL',
-  seasonYear: 2023,
-  format: 'TV',
+  mal_id: 52991,
+  url: 'https://myanimelist.net/anime/52991/Sousou_no_Frieren',
+  images: { jpg: { image_url: 'https://example.org/l.jpg', large_image_url: 'https://example.org/xl.jpg' } },
+  title: 'Sousou no Frieren',
+  title_english: "Frieren: Beyond Journey's End",
+  title_japanese: '葬送のフリーレン',
+  type: 'TV',
+  source: 'Manga',
   episodes: 28,
-  duration: 24,
-  status: 'FINISHED',
-  source: 'MANGA',
-  averageScore: 91,
-  genres: ['Fantasy'],
-  bannerImage: null,
-  coverImage: { extraLarge: 'https://example.org/xl.jpg', color: '#6f9fbf' },
-  studios: { nodes: [{ name: 'Madhouse' }] },
+  status: 'Finished Airing',
+  duration: '24 min per ep',
+  rating: 'PG-13 - Teens 13 or older',
+  score: 9.3,
+  synopsis: 'An elf mage.\n\n[Written by MAL Rewrite]',
+  season: 'fall',
+  year: 2023,
+  studios: [{ name: 'Madhouse' }],
+  genres: [{ name: 'Adventure' }, { name: 'Fantasy' }],
 };
 
-// Fausse réponse AniList pour toutes les requêtes GraphQL
+// Fausse API Jikan
+const jikanCalls = [];
 globalThis.fetch = async (url, opts) => {
-  assert.equal(String(url), 'https://graphql.anilist.co');
+  const u = new URL(url);
+  jikanCalls.push(u);
+  assert.equal(u.origin, 'https://api.jikan.moe');
   assert.match(opts.headers['User-Agent'], /^AnimeDuJourBot\//);
-  return { ok: true, json: async () => ({ data: { Media: FRIEREN, Page: { media: [FRIEREN] } } }) };
+  const body = u.pathname.endsWith('/full') ? { data: FRIEREN } : { data: [FRIEREN] };
+  return { ok: true, status: 200, json: async () => body };
 };
 
 function fakeDiscord() {
@@ -51,7 +58,7 @@ function fakeDiscord() {
 
 const config = {
   channelId: 'chan', guildId: null, applicationId: null, timezone: 'Europe/Paris',
-  dailyHour: 10, recapWeekday: 0, recapHour: 20, minScore: 70, poolSize: 50,
+  dailyHour: 10, recapWeekday: 0, recapHour: 20, minScore: 7, poolSize: 50,
 };
 
 let db, discord, bot, pending;
@@ -100,7 +107,7 @@ test('/anime poster : réponse différée, post, fil, puis confirmation', async 
 });
 
 test('vote : confirmation privée immédiate et compteurs mis à jour', async () => {
-  const id = await db.createPost({ anilistId: 1, title: 'Frieren', siteUrl: 'https://anilist.co/anime/1' });
+  const id = await db.createPost({ animeId: 1, title: 'Frieren', siteUrl: 'https://myanimelist.net/anime/1' });
   await db.attachMessage(id, { channelId: 'chan', messageId: 'm1' });
 
   const res = await bot.handleInteraction(button(`vote:${id}:liked`), ctx);
@@ -121,19 +128,18 @@ test('vote : confirmation privée immédiate et compteurs mis à jour', async ()
 });
 
 test('ancien message (avant migration) : vote refusé', async () => {
-  const id = await db.createPost({ anilistId: 1, title: 'Frieren' });
+  const id = await db.createPost({ animeId: 1, title: 'Frieren' });
   await db.attachMessage(id, { channelId: 'chan', messageId: 'nouveau' });
   const res = await bot.handleInteraction(button(`vote:${id}:liked`, 'ancien'), ctx);
   assert.match(res.data.content, /plus disponible/);
   assert.deepEqual(await db.counts(id), { liked: 0, disliked: 0, want: 0, skip: 0 });
 });
 
-test('erreur AniList : le détail de la réponse est remonté', async () => {
+test('erreur MyAnimeList : le détail de la réponse est remonté', async () => {
   const saved = globalThis.fetch;
   globalThis.fetch = async () => ({
     ok: false, status: 403, statusText: 'Forbidden',
-    text: async () => '<html><h1>Access denied</h1> error code: 1020</html>',
-    headers: new Headers({ 'cf-ray': 'abc123' }),
+    text: async () => '<html><h1>Access denied</h1></html>',
   });
   try {
     const res = await bot.handleInteraction(
@@ -144,7 +150,7 @@ test('erreur AniList : le détail de la réponse est remonté', async () => {
     assert.equal(res.type, ResponseType.DeferredChannelMessage);
     await flush();
     const msg = discord.calls.find((c) => c[0] === 'editOriginal')[3].content;
-    assert.match(msg, /AniList a répondu 403 Forbidden : Access denied error code: 1020 \(ray abc123\)/);
+    assert.match(msg, /MyAnimeList \(Jikan\) a répondu 403 Forbidden : Access denied/);
   } finally {
     globalThis.fetch = saved;
   }
@@ -155,14 +161,14 @@ test('vote sur un post inconnu', async () => {
   assert.match(res.data.content, /plus disponible/);
 });
 
-test('autocomplétion : suggestions AniList avec « déjà posté »', async () => {
-  await db.createPost({ anilistId: FRIEREN.id, title: 'Frieren' });
+test('autocomplétion : suggestions MyAnimeList avec « déjà posté »', async () => {
+  await db.createPost({ animeId: FRIEREN.mal_id, title: 'Frieren' });
   const res = await bot.handleInteraction(
     { type: InteractionType.Autocomplete, data: { name: 'anime', options: [{ type: 1, name: 'poster', options: [{ name: 'titre', value: 'fri', focused: true }] }] } },
     ctx,
   );
   assert.equal(res.type, ResponseType.AutocompleteResult);
-  assert.deepEqual(res.data.choices, [{ name: "Frieren: Beyond Journey's End (2023, TV) · déjà posté", value: '154587' }]);
+  assert.deepEqual(res.data.choices, [{ name: "Frieren: Beyond Journey's End (2023, TV) · déjà posté", value: '52991' }]);
 });
 
 test('cron : poste à 10h heure de Paris seulement, une fois', async () => {
@@ -181,7 +187,7 @@ test('cron : poste à 10h heure de Paris seulement, une fois', async () => {
 
 test('cron : récap le dimanche à 20h', async () => {
   const now = Date.parse('2026-12-27T19:00:00Z'); // dimanche 20h à Paris
-  const id = await db.createPost({ anilistId: 1, title: 'Frieren', postedAt: now - 2 * 86400000 });
+  const id = await db.createPost({ animeId: 1, title: 'Frieren', postedAt: now - 2 * 86400000 });
   await db.attachMessage(id, { channelId: 'chan', messageId: 'm1', threadId: 'th' });
   await db.setVote(id, 'u1', 'liked');
   await bot.scheduled(now);
@@ -191,7 +197,7 @@ test('cron : récap le dimanche à 20h', async () => {
 });
 
 test('/watchlist est privée', async () => {
-  const id = await db.createPost({ anilistId: 1, title: 'Frieren', siteUrl: 'https://anilist.co/anime/1' });
+  const id = await db.createPost({ animeId: 1, title: 'Frieren', siteUrl: 'https://myanimelist.net/anime/1' });
   await db.setVote(id, 'u1', 'want');
   const res = await bot.handleInteraction({ type: InteractionType.ApplicationCommand, member: { user: { id: 'u1' } }, data: { name: 'watchlist' } }, ctx);
   assert.equal(res.data.flags, 64);

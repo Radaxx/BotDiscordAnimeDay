@@ -17,7 +17,8 @@ export function readConfig(env) {
     // 0 = dimanche … 6 = samedi
     recapWeekday: Number(env.RECAP_WEEKDAY ?? 0),
     recapHour: Number(env.RECAP_HOUR ?? 20),
-    minScore: Number(env.MIN_SCORE ?? 70),
+    // Note minimale sur 10 (MyAnimeList) ; une ancienne valeur sur 100 est convertie
+    minScore: ((s) => (s > 10 ? s / 10 : s))(Number(env.MIN_SCORE ?? 7)),
     poolSize: Number(env.POOL_SIZE ?? 1000),
   };
 }

@@ -2,7 +2,7 @@
 
 Bot Discord qui poste chaque jour un anime dans un salon. Chaque post contient :
 
-- une fiche complète tirée d'AniList : bannière, titre (et titre japonais), synopsis, date de diffusion, studio, format, note, source, statut et genres. La couleur de la bordure reprend la couleur dominante de l'affiche ;
+- une fiche complète tirée de MyAnimeList (via l'API publique [Jikan](https://jikan.moe)) : affiche, titre (et titre japonais), synopsis, date de diffusion, studio, format, note, source, statut et genres ;
 - quatre boutons de vote avec compteurs : **❤️ Vu, aimé**, **👎 Vu, pas aimé**, **🔖 Ça me tente**, **🚫 Pas pour moi** ;
 - un fil de discussion créé automatiquement, ouvert par une question et un rappel anti-spoil.
 
@@ -13,7 +13,7 @@ Chaque membre a un seul vote par anime. Il peut le changer à tout moment, ou l'
 | Commande | Qui | Effet |
 | --- | --- | --- |
 | `/watchlist` | tout le monde | Liste privée des animes marqués 🔖 « Ça me tente » |
-| `/anime poster [titre] [anilist_id]` | permission « Gérer le serveur » | Poste un anime tout de suite : au hasard, ou celui choisi par son titre (avec suggestions AniList pendant la saisie) ou par son id AniList |
+| `/anime poster [titre] [mal_id]` | permission « Gérer le serveur » | Poste un anime tout de suite : au hasard, ou celui choisi par son titre (avec suggestions MyAnimeList dès 3 lettres) ou par son id MyAnimeList |
 | `/anime recap` | permission « Gérer le serveur » | Poste le récap des 7 derniers jours tout de suite |
 
 ## Fonctionnement
@@ -46,7 +46,7 @@ Dans `wrangler.toml` (modifiable directement sur GitHub), remplissez :
 - `database_id` : l'identifiant D1 de l'étape 1 ;
 - `DISCORD_CHANNEL_ID` : clic droit sur le salon → **Copier l'identifiant** (mode développeur activé).
 
-L'id de l'application et celui du serveur sont déduits automatiquement du token et du salon (on peut les forcer avec `DISCORD_APPLICATION_ID` et `DISCORD_GUILD_ID`). Les réglages d'horaire (`DAILY_HOUR`, `RECAP_WEEKDAY`, `RECAP_HOUR`, `TIMEZONE`) et de tirage (`MIN_SCORE`, `POOL_SIZE`) se changent aussi ici : chaque déploiement applique les valeurs de ce fichier.
+L'id de l'application et celui du serveur sont déduits automatiquement du token et du salon (on peut les forcer avec `DISCORD_APPLICATION_ID` et `DISCORD_GUILD_ID`). Les réglages d'horaire (`DAILY_HOUR`, `RECAP_WEEKDAY`, `RECAP_HOUR`, `TIMEZONE`) et de tirage (`MIN_SCORE`, note minimale sur 10 ; `POOL_SIZE`, nombre d'animes les plus populaires parmi lesquels tirer) se changent aussi ici : chaque déploiement applique les valeurs de ce fichier.
 
 ### 3. Déployer le Worker depuis GitHub
 
@@ -127,7 +127,7 @@ npm run deploy
 - `src/bot.js` : post quotidien, récap, votes, commandes, autocomplétion
 - `src/messages.js` : embeds, boutons et textes (design A)
 - `src/discord.js` : API Discord et vérification des signatures
-- `src/anilist.js` : requêtes à l'API GraphQL d'AniList
+- `src/jikan.js` : requêtes à MyAnimeList via l'API Jikan, converties au format de la fiche
 - `src/db.js` : stockage D1 des posts et des votes
 - `src/commands.js` : définition des commandes slash
 - `src/config.js` : configuration et heure locale
@@ -135,4 +135,5 @@ npm run deploy
 
 ## Limites connues
 
-- AniList ne fournit les synopsis qu'en anglais. Le reste de la fiche est traduit.
+- MyAnimeList ne fournit les synopsis qu'en anglais. Le reste de la fiche est traduit.
+- Le bot utilisait AniList à l'origine. AniList bloque les adresses IP de Cloudflare Workers, d'où le passage à MyAnimeList.

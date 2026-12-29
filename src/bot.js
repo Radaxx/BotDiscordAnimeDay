@@ -1,4 +1,4 @@
-import { getAnimeById, pickRandomAnime, searchAnime } from './anilist.js';
+import { getAnimeById, pickRandomAnime, searchAnime } from './jikan.js';
 import { COMMANDS } from './commands.js';
 import { localTime } from './config.js';
 import { CHOICES } from './db.js';
@@ -51,12 +51,12 @@ export function createBot({ config, db, discord }) {
     return { applicationId, guildId };
   }
 
-  async function postDailyAnime({ anilistId, auto = false } = {}) {
-    const media = anilistId
-      ? await getAnimeById(anilistId)
-      : await pickRandomAnime({ excludeIds: await db.postedAnilistIds(), minScore: config.minScore, poolSize: config.poolSize });
+  async function postDailyAnime({ animeId, auto = false } = {}) {
+    const media = animeId
+      ? await getAnimeById(animeId)
+      : await pickRandomAnime({ excludeIds: await db.postedAnimeIds(), minScore: config.minScore, poolSize: config.poolSize });
     const title = displayTitle(media);
-    const postId = await db.createPost({ anilistId: media.id, title, color: media.coverImage?.color, siteUrl: media.siteUrl, auto });
+    const postId = await db.createPost({ animeId: media.id, title, color: media.coverImage?.color, siteUrl: media.siteUrl, auto });
 
     let message;
     try {
@@ -80,7 +80,7 @@ export function createBot({ config, db, discord }) {
     }
 
     await db.attachMessage(postId, { channelId: config.channelId, messageId: message.id, threadId });
-    console.log(`[post] #${postId} ${title} (AniList ${media.id})`);
+    console.log(`[post] #${postId} ${title} (MyAnimeList ${media.id})`);
     return { postId, title };
   }
 
@@ -152,12 +152,12 @@ export function createBot({ config, db, discord }) {
 
   // --- Interactions -----------------------------------------------------
 
-  async function resolveAnimeOption(titre, anilistId) {
-    if (anilistId) return anilistId;
+  async function resolveAnimeOption(titre, malId) {
+    if (malId) return malId;
     if (!titre) return undefined;
     if (/^\d+$/.test(titre)) return Number(titre);
     const [first] = await searchAnime(titre, { limit: 1 });
-    if (!first) throw new Error(`Aucun anime trouvé sur AniList pour « ${titre} ».`);
+    if (!first) throw new Error(`Aucun anime trouvé sur MyAnimeList pour « ${titre} ».`);
     return first.id;
   }
 
@@ -165,9 +165,10 @@ export function createBot({ config, db, discord }) {
     const focused = readOptions(interaction.data).options.find((o) => o.focused);
     const typed = String(focused?.value ?? '').trim();
     let choices = [];
-    if (typed.length >= 2) {
+    // Jikan exige au moins 3 caractères
+    if (typed.length >= 3) {
       try {
-        const [results, posted] = await Promise.all([searchAnime(typed, { limit: 10 }), db.postedAnilistIds()]);
+        const [results, posted] = await Promise.all([searchAnime(typed, { limit: 10 }), db.postedAnimeIds()]);
         choices = results.map((m) => ({ name: autocompleteLabel(m, posted.has(m.id)), value: String(m.id) }));
       } catch (err) {
         console.error('[autocomplete]', err.message);
@@ -207,8 +208,8 @@ export function createBot({ config, db, discord }) {
 
     if (name === 'anime' && opts.subcommand === 'poster') {
       return deferred(interaction, ctx, async () => {
-        const anilistId = await resolveAnimeOption(opts.get('titre'), opts.get('anilist_id'));
-        const { postId, title } = await postDailyAnime({ anilistId });
+        const animeId = await resolveAnimeOption(opts.get('titre'), opts.get('mal_id'));
+        const { postId, title } = await postDailyAnime({ animeId });
         return `✅ Posté : **${title}** (#${postId}) dans <#${config.channelId}>.`;
       });
     }

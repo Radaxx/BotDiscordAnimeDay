@@ -37,10 +37,11 @@ export function createDb(d1) {
     async setMeta(key, value) {
       await q('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value', key, value).run();
     },
-    async createPost({ anilistId, title, color, siteUrl, postedAt = Date.now(), auto = true }) {
+    // La colonne anilist_id garde son nom historique : elle contient l'id MyAnimeList.
+    async createPost({ animeId, title, color, siteUrl, postedAt = Date.now(), auto = true }) {
       const row = await q(
         'INSERT INTO posts (anilist_id, title, color, site_url, posted_at, auto) VALUES (?, ?, ?, ?, ?, ?) RETURNING id',
-        anilistId, title, color ?? null, siteUrl ?? null, postedAt, auto ? 1 : 0,
+        animeId, title, color ?? null, siteUrl ?? null, postedAt, auto ? 1 : 0,
       ).first();
       return Number(row.id);
     },
@@ -53,7 +54,7 @@ export function createDb(d1) {
     async getPost(postId) {
       return q('SELECT * FROM posts WHERE id = ?', postId).first();
     },
-    async postedAnilistIds() {
+    async postedAnimeIds() {
       const { results } = await q('SELECT anilist_id FROM posts').all();
       return new Set(results.map((r) => Number(r.anilist_id)));
     },

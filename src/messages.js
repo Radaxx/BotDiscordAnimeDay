@@ -26,6 +26,7 @@ export function cleanSynopsis(raw, max = SYNOPSIS_MAX) {
     .replace(/&#039;|&apos;/g, "'")
     .replace(/&amp;/g, '&')
     .replace(/\(Source:[^)]*\)/gi, '')
+    .replace(/\[Written by MAL Rewrite\]/gi, '')
     .replace(/\n\s*Notes?:[\s\S]*$/i, '')
     .replace(/\n{2,}/g, '\n')
     .trim();
@@ -82,12 +83,12 @@ export function buildAnimeEmbed(media, number) {
       { name: '📅 Diffusion', value: formatAiring(media), inline: true },
       { name: '🎬 Studio', value: studio, inline: true },
       { name: '📺 Format', value: formatFormat(media), inline: true },
-      { name: '⭐ Note AniList', value: media.averageScore ? `${media.averageScore} / 100` : '—', inline: true },
+      { name: '⭐ Note MyAnimeList', value: media.score ? `${media.score.toFixed(2).replace('.', ',')} / 10` : '—', inline: true },
       { name: '📖 Source', value: tr(SOURCES, media.source), inline: true },
       { name: '✅ Statut', value: tr(STATUSES, media.status), inline: true },
       { name: '🏷️ Genres', value: genres, inline: false },
     ],
-    footer: { text: 'Source : AniList · Votez ci-dessous, discutez dans le fil 🧵' },
+    footer: { text: 'Source : MyAnimeList · Votez ci-dessous, discutez dans le fil 🧵' },
   };
   const description = [subtitle && `*${subtitle}*`, synopsis].filter(Boolean).join('\n\n');
   if (description) embed.description = description;
@@ -115,7 +116,7 @@ function voteButton(postId, choice, count) {
 export function buildVoteRows(postId, counts, siteUrl) {
   const second = [voteButton(postId, 'want', counts.want), voteButton(postId, 'skip', counts.skip)];
   if (siteUrl) {
-    second.push({ type: ComponentType.Button, style: ButtonStyle.Link, url: siteUrl, emoji: { name: '🔗' }, label: 'AniList' });
+    second.push({ type: ComponentType.Button, style: ButtonStyle.Link, url: siteUrl, emoji: { name: '🔗' }, label: 'MyAnimeList' });
   }
   return [row(voteButton(postId, 'liked', counts.liked), voteButton(postId, 'disliked', counts.disliked)), row(...second)];
 }
