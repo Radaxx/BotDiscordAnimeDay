@@ -35,6 +35,22 @@ function readOptions(data) {
 }
 
 export function createBot({ config, db, discord }) {
+  // Id de l'application et du serveur : configuration, sinon déduits une fois puis mémorisés en base
+  async function resolveIds() {
+    let applicationId = config.applicationId ?? (await db.getMeta('application_id'));
+    let guildId = config.guildId ?? (await db.getMeta('guild_id'));
+    if (!applicationId) {
+      applicationId = (await discord.getApplication()).id;
+      await db.setMeta('application_id', applicationId);
+    }
+    if (!guildId) {
+      guildId = (await discord.getChannel(config.channelId)).guild_id;
+      if (!guildId) throw new Error(`Le salon ${config.channelId} n'appartient à aucun serveur.`);
+      await db.setMeta('guild_id', guildId);
+    }
+    return { applicationId, guildId };
+  }
+
   async function postDailyAnime({ anilistId, auto = false } = {}) {
     const media = anilistId
       ? await getAnimeById(anilistId)
@@ -95,7 +111,7 @@ export function createBot({ config, db, discord }) {
           to: new Date(now),
           voters: await db.votersSince(from.getTime()),
           timeZone: config.timezone,
-          guildId: config.guildId,
+          guildId: (await resolveIds()).guildId,
         }),
       ],
     });
@@ -114,9 +130,10 @@ export function createBot({ config, db, discord }) {
     await db.setup();
     const wanted = JSON.stringify(COMMANDS);
     if (!force && (await db.getMeta('commands')) === wanted) return { commands: 'déjà à jour' };
-    await discord.registerGuildCommands(config.guildId, COMMANDS);
+    const { applicationId, guildId } = await resolveIds();
+    await discord.registerGuildCommands(applicationId, guildId, COMMANDS);
     await db.setMeta('commands', wanted);
-    return { commands: 'enregistrées' };
+    return { commands: 'enregistrées', application: applicationId, serveur: guildId };
   }
 
   // Appelé toutes les heures par le Cron Trigger ; décide selon l'heure locale
@@ -163,10 +180,12 @@ export function createBot({ config, db, discord }) {
   function deferred(interaction, ctx, work) {
     ctx.waitUntil(
       work()
-        .then((content) => discord.editOriginal(interaction.token, { content }))
+        .then((content) => discord.editOriginal(interaction.application_id, interaction.token, { content }))
         .catch((err) => {
           console.error('[commande]', err);
-          return discord.editOriginal(interaction.token, { content: `❌ Une erreur est survenue : ${err.message}` });
+          return discord.editOriginal(interaction.application_id, interaction.token, {
+            content: `❌ Une erreur est survenue : ${err.message}`,
+          });
         }),
     );
     return { type: ResponseType.DeferredChannelMessage, data: { flags: EPHEMERAL } };

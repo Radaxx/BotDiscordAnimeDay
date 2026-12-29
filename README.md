@@ -44,10 +44,9 @@ Si le bot n'existe pas encore : créez une application et son bot sur le [Discor
 Dans `wrangler.toml` (modifiable directement sur GitHub), remplissez :
 
 - `database_id` : l'identifiant D1 de l'étape 1 ;
-- `DISCORD_APPLICATION_ID` : Discord Developer Portal → votre application → **General Information → Application ID** ;
-- `DISCORD_GUILD_ID` et `DISCORD_CHANNEL_ID` : clic droit sur le serveur / le salon → **Copier l'identifiant** (mode développeur activé).
+- `DISCORD_CHANNEL_ID` : clic droit sur le salon → **Copier l'identifiant** (mode développeur activé).
 
-Ces identifiants ne sont pas secrets. Les réglages d'horaire (`DAILY_HOUR`, `RECAP_WEEKDAY`, `RECAP_HOUR`, `TIMEZONE`) et de tirage (`MIN_SCORE`, `POOL_SIZE`) se changent aussi ici : chaque déploiement applique les valeurs de ce fichier.
+L'id de l'application et celui du serveur sont déduits automatiquement du token et du salon (on peut les forcer avec `DISCORD_APPLICATION_ID` et `DISCORD_GUILD_ID`). Les réglages d'horaire (`DAILY_HOUR`, `RECAP_WEEKDAY`, `RECAP_HOUR`, `TIMEZONE`) et de tirage (`MIN_SCORE`, `POOL_SIZE`) se changent aussi ici : chaque déploiement applique les valeurs de ce fichier.
 
 ### 3. Déployer le Worker depuis GitHub
 

@@ -38,17 +38,18 @@ function fakeDiscord() {
     calls.push([name, ...args]);
     if (name === 'sendMessage') return { id: `msg${calls.length}` };
     if (name === 'startThread') return { id: 'thread1' };
-    if (name === 'getChannel') return { message_count: 5 };
+    if (name === 'getChannel') return { message_count: 5, guild_id: 'guildX' };
+    if (name === 'getApplication') return { id: 'appX' };
     return null;
   };
   const api = Object.fromEntries(
-    ['sendMessage', 'editMessage', 'startThread', 'getChannel', 'editOriginal', 'registerGuildCommands'].map((n) => [n, log(n)]),
+    ['sendMessage', 'editMessage', 'startThread', 'getChannel', 'getApplication', 'editOriginal', 'registerGuildCommands'].map((n) => [n, log(n)]),
   );
   return { api, calls };
 }
 
 const config = {
-  channelId: 'chan', guildId: 'guild', timezone: 'Europe/Paris',
+  channelId: 'chan', guildId: null, applicationId: null, timezone: 'Europe/Paris',
   dailyHour: 10, recapWeekday: 0, recapHour: 20, minScore: 70, poolSize: 50,
 };
 
@@ -74,7 +75,7 @@ test('heure locale de Paris, été comme hiver', () => {
 
 test('/anime poster : réponse différée, post, fil, puis confirmation', async () => {
   const res = await bot.handleInteraction(
-    { type: InteractionType.ApplicationCommand, token: 'tok', member: { user: { id: 'admin' } },
+    { type: InteractionType.ApplicationCommand, application_id: 'appX', token: 'tok', member: { user: { id: 'admin' } },
       data: { name: 'anime', options: [{ type: 1, name: 'poster', options: [{ name: 'titre', value: 'frieren' }] }] } },
     ctx,
   );
@@ -87,7 +88,8 @@ test('/anime poster : réponse différée, post, fil, puis confirmation', async 
   assert.equal(payload.embeds[0].title, "Frieren: Beyond Journey's End");
   assert.equal(payload.components[0].components[0].custom_id, 'vote:1:liked');
   assert.equal(discord.calls[2][1], 'thread1');
-  assert.match(discord.calls[3][2].content, /✅ Posté : \*\*Frieren/);
+  assert.deepEqual(discord.calls[3].slice(1, 3), ['appX', 'tok']);
+  assert.match(discord.calls[3][3].content, /✅ Posté : \*\*Frieren/);
   const post = await db.getPost(1);
   assert.equal(post.message_id, 'msg1');
   assert.equal(post.thread_id, 'thread1');
@@ -137,8 +139,11 @@ test('cron : poste à 10h heure de Paris seulement, une fois', async () => {
   await bot.scheduled(Date.parse('2026-01-15T09:00:30Z')); // déclenchement en double
   assert.equal(discord.calls.filter((c) => c[0] === 'sendMessage' && c[1] === 'chan').length, 1);
   assert.equal((await db.getPost(1)).auto, 1);
-  // Les commandes ne sont enregistrées qu'une fois
-  assert.equal(discord.calls.filter((c) => c[0] === 'registerGuildCommands').length, 1);
+  // Les commandes ne sont enregistrées qu'une fois, avec les ids déduits du token et du salon
+  const reg = discord.calls.filter((c) => c[0] === 'registerGuildCommands');
+  assert.equal(reg.length, 1);
+  assert.deepEqual(reg[0].slice(1, 3), ['appX', 'guildX']);
+  assert.equal(discord.calls.filter((c) => c[0] === 'getApplication').length, 1);
 });
 
 test('cron : récap le dimanche à 20h', async () => {
@@ -164,8 +169,7 @@ test('Worker : signature Discord vérifiée', async () => {
   const { publicKey, privateKey } = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);
   const raw = Buffer.from(await crypto.subtle.exportKey('raw', publicKey)).toString('hex');
   const env = {
-    DISCORD_TOKEN: 'x', DISCORD_PUBLIC_KEY: raw, DISCORD_APPLICATION_ID: 'app',
-    DISCORD_GUILD_ID: 'g', DISCORD_CHANNEL_ID: 'c', DB: fakeD1(),
+    DISCORD_TOKEN: 'x', DISCORD_PUBLIC_KEY: raw, DISCORD_CHANNEL_ID: 'c', DB: fakeD1(),
   };
   const body = JSON.stringify({ type: InteractionType.Ping });
   const timestamp = '1700000000';
@@ -183,7 +187,7 @@ test('Worker : signature Discord vérifiée', async () => {
   const bad = await worker.fetch(req(sig.replace(/^./, sig[0] === 'a' ? 'b' : 'a')), env, ctx);
   assert.equal(bad.status, 401);
 
-  const missing = await worker.fetch(new Request('https://bot.example/setup'), { ...env, DISCORD_GUILD_ID: '' }, ctx);
+  const missing = await worker.fetch(new Request('https://bot.example/setup'), { ...env, DISCORD_TOKEN: '' }, ctx);
   assert.equal(missing.status, 500);
-  assert.match((await missing.json()).erreur, /DISCORD_GUILD_ID/);
+  assert.match((await missing.json()).erreur, /DISCORD_TOKEN/);
 });

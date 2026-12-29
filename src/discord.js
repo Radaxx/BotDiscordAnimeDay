@@ -48,7 +48,7 @@ export class DiscordError extends Error {
   }
 }
 
-export function createDiscord({ token, applicationId }) {
+export function createDiscord({ token }) {
   async function request(method, path, body, { auth = true, retry = true } = {}) {
     const headers = { 'User-Agent': 'DiscordBot (https://github.com/Radaxx/BotDiscordAnimeDay, 2.0)' };
     if (auth) headers.Authorization = `Bot ${token}`;
@@ -72,10 +72,11 @@ export function createDiscord({ token, applicationId }) {
     startThread: (channelId, messageId, name) =>
       request('POST', `/channels/${channelId}/messages/${messageId}/threads`, { name, auto_archive_duration: THREAD_ONE_WEEK }),
     getChannel: (channelId) => request('GET', `/channels/${channelId}`),
+    getApplication: () => request('GET', '/applications/@me'),
     // Réponse différée d'une interaction (jeton valable 15 minutes, pas d'en-tête Bot)
-    editOriginal: (interactionToken, payload) =>
+    editOriginal: (applicationId, interactionToken, payload) =>
       request('PATCH', `/webhooks/${applicationId}/${interactionToken}/messages/@original`, payload, { auth: false }),
-    registerGuildCommands: (guildId, commands) =>
+    registerGuildCommands: (applicationId, guildId, commands) =>
       request('PUT', `/applications/${applicationId}/guilds/${guildId}/commands`, commands),
   };
 }
