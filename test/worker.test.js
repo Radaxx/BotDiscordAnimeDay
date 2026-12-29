@@ -2,42 +2,37 @@ import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import { createBot } from '../src/bot.js';
 import { localTime } from '../src/config.js';
+import { catalogUpsertSql, createCatalog } from '../src/catalog.js';
 import { createDb } from '../src/db.js';
 import { InteractionType, ResponseType } from '../src/discord.js';
 import worker from '../src/worker.js';
 import { fakeD1 } from './fake-d1.js';
 
-// Fiche brute telle que renvoyée par Jikan (MyAnimeList)
+// Fiche telle que renvoyée par AniList, rangée dans le catalogue D1
 const FRIEREN = {
-  mal_id: 52991,
-  url: 'https://myanimelist.net/anime/52991/Sousou_no_Frieren',
-  images: { jpg: { image_url: 'https://example.org/l.jpg', large_image_url: 'https://example.org/xl.jpg' } },
-  title: 'Sousou no Frieren',
-  title_english: "Frieren: Beyond Journey's End",
-  title_japanese: '葬送のフリーレン',
-  type: 'TV',
-  source: 'Manga',
+  id: 154587,
+  siteUrl: 'https://anilist.co/anime/154587',
+  title: { romaji: 'Sousou no Frieren', english: "Frieren: Beyond Journey's End", native: '葬送のフリーレン' },
+  synonyms: ['Frieren at the Funeral'],
+  description: 'An elf mage.',
+  season: 'FALL',
+  seasonYear: 2023,
+  format: 'TV',
   episodes: 28,
-  status: 'Finished Airing',
-  duration: '24 min per ep',
-  rating: 'PG-13 - Teens 13 or older',
-  score: 9.3,
-  synopsis: 'An elf mage.\n\n[Written by MAL Rewrite]',
-  season: 'fall',
-  year: 2023,
-  studios: [{ name: 'Madhouse' }],
-  genres: [{ name: 'Adventure' }, { name: 'Fantasy' }],
+  duration: 24,
+  status: 'FINISHED',
+  source: 'MANGA',
+  averageScore: 91,
+  genres: ['Fantasy'],
+  isAdult: false,
+  bannerImage: 'https://example.org/banner.jpg',
+  coverImage: { extraLarge: 'https://example.org/xl.jpg', color: '#6f9fbf' },
+  studios: { nodes: [{ name: 'Madhouse' }] },
 };
 
-// Fausse API Jikan
-const jikanCalls = [];
-globalThis.fetch = async (url, opts) => {
-  const u = new URL(url);
-  jikanCalls.push(u);
-  assert.equal(u.origin, 'https://api.jikan.moe');
-  assert.match(opts.headers['User-Agent'], /^AnimeDuJourBot\//);
-  const body = u.pathname.endsWith('/full') ? { data: FRIEREN } : { data: [FRIEREN] };
-  return { ok: true, status: 200, json: async () => body };
+// Aucune API externe ne doit être appelée pendant une commande
+globalThis.fetch = async (url) => {
+  throw new Error(`appel réseau inattendu : ${url}`);
 };
 
 function fakeDiscord() {
@@ -58,18 +53,21 @@ function fakeDiscord() {
 
 const config = {
   channelId: 'chan', guildId: null, applicationId: null, timezone: 'Europe/Paris',
-  dailyHour: 10, recapWeekday: 0, recapHour: 20, minScore: 7, poolSize: 50,
+  dailyHour: 10, recapWeekday: 0, recapHour: 20, minScore: 70, poolSize: 50,
 };
 
-let db, discord, bot, pending;
+let d1, db, catalog, discord, bot, pending;
 const ctx = { waitUntil: (p) => pending.push(p) };
 const flush = () => Promise.all(pending.splice(0));
 
 beforeEach(async () => {
-  db = createDb(fakeD1());
+  d1 = fakeD1();
+  db = createDb(d1);
   await db.setup();
+  await d1.prepare(catalogUpsertSql(FRIEREN, 1)).run();
+  catalog = createCatalog(d1);
   discord = fakeDiscord();
-  bot = createBot({ config, db, discord: discord.api });
+  bot = createBot({ config, db, discord: discord.api, catalog });
   pending = [];
 });
 
@@ -107,7 +105,7 @@ test('/anime poster : réponse différée, post, fil, puis confirmation', async 
 });
 
 test('vote : confirmation privée immédiate et compteurs mis à jour', async () => {
-  const id = await db.createPost({ animeId: 1, title: 'Frieren', siteUrl: 'https://myanimelist.net/anime/1' });
+  const id = await db.createPost({ animeId: 1, title: 'Frieren', siteUrl: 'https://anilist.co/anime/1' });
   await db.attachMessage(id, { channelId: 'chan', messageId: 'm1' });
 
   const res = await bot.handleInteraction(button(`vote:${id}:liked`), ctx);
@@ -135,25 +133,22 @@ test('ancien message (avant migration) : vote refusé', async () => {
   assert.deepEqual(await db.counts(id), { liked: 0, disliked: 0, want: 0, skip: 0 });
 });
 
-test('erreur MyAnimeList : le détail de la réponse est remonté', async () => {
-  const saved = globalThis.fetch;
-  globalThis.fetch = async () => ({
-    ok: false, status: 403, statusText: 'Forbidden',
-    text: async () => '<html><h1>Access denied</h1></html>',
-  });
-  try {
-    const res = await bot.handleInteraction(
-      { type: InteractionType.ApplicationCommand, application_id: 'appX', token: 'tok', member: { user: { id: 'a' } },
-        data: { name: 'anime', options: [{ type: 1, name: 'poster', options: [] }] } },
-      ctx,
-    );
-    assert.equal(res.type, ResponseType.DeferredChannelMessage);
-    await flush();
-    const msg = discord.calls.find((c) => c[0] === 'editOriginal')[3].content;
-    assert.match(msg, /MyAnimeList \(Jikan\) a répondu 403 Forbidden : Access denied/);
-  } finally {
-    globalThis.fetch = saved;
-  }
+test('catalogue vide : message clair pour lancer la GitHub Action', async () => {
+  await d1.prepare('DELETE FROM catalog').run();
+  const res = await bot.handleInteraction(
+    { type: InteractionType.ApplicationCommand, application_id: 'appX', token: 'tok', member: { user: { id: 'a' } },
+      data: { name: 'anime', options: [{ type: 1, name: 'poster', options: [] }] } },
+    ctx,
+  );
+  assert.equal(res.type, ResponseType.DeferredChannelMessage);
+  await flush();
+  const msg = discord.calls.find((c) => c[0] === 'editOriginal')[3].content;
+  assert.match(msg, /catalogue d'animes est vide/);
+});
+
+test('tirage : un anime déjà posté ne revient pas', async () => {
+  await db.createPost({ animeId: FRIEREN.id, title: 'Frieren' });
+  await assert.rejects(catalog.random({ minScore: 70, poolSize: 50 }), /déjà été postés/);
 });
 
 test('vote sur un post inconnu', async () => {
@@ -161,14 +156,14 @@ test('vote sur un post inconnu', async () => {
   assert.match(res.data.content, /plus disponible/);
 });
 
-test('autocomplétion : suggestions MyAnimeList avec « déjà posté »', async () => {
-  await db.createPost({ animeId: FRIEREN.mal_id, title: 'Frieren' });
+test('autocomplétion : suggestions du catalogue avec « déjà posté »', async () => {
+  await db.createPost({ animeId: FRIEREN.id, title: 'Frieren' });
   const res = await bot.handleInteraction(
     { type: InteractionType.Autocomplete, data: { name: 'anime', options: [{ type: 1, name: 'poster', options: [{ name: 'titre', value: 'fri', focused: true }] }] } },
     ctx,
   );
   assert.equal(res.type, ResponseType.AutocompleteResult);
-  assert.deepEqual(res.data.choices, [{ name: "Frieren: Beyond Journey's End (2023, TV) · déjà posté", value: '52991' }]);
+  assert.deepEqual(res.data.choices, [{ name: "Frieren: Beyond Journey's End (2023, TV) · déjà posté", value: '154587' }]);
 });
 
 test('cron : poste à 10h heure de Paris seulement, une fois', async () => {
@@ -197,7 +192,7 @@ test('cron : récap le dimanche à 20h', async () => {
 });
 
 test('/watchlist est privée', async () => {
-  const id = await db.createPost({ animeId: 1, title: 'Frieren', siteUrl: 'https://myanimelist.net/anime/1' });
+  const id = await db.createPost({ animeId: 1, title: 'Frieren', siteUrl: 'https://anilist.co/anime/1' });
   await db.setVote(id, 'u1', 'want');
   const res = await bot.handleInteraction({ type: InteractionType.ApplicationCommand, member: { user: { id: 'u1' } }, data: { name: 'watchlist' } }, ctx);
   assert.equal(res.data.flags, 64);

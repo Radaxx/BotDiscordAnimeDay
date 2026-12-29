@@ -2,7 +2,7 @@
 
 Bot Discord qui poste chaque jour un anime dans un salon. Chaque post contient :
 
-- une fiche complète tirée de MyAnimeList (via l'API publique [Jikan](https://jikan.moe)) : affiche, titre (et titre japonais), synopsis, date de diffusion, studio, format, note, source, statut et genres ;
+- une fiche complète tirée d'AniList : bannière, titre (et titre japonais), synopsis, date de diffusion, studio, format, note, source, statut et genres. La couleur de la bordure reprend la couleur dominante de l'affiche ;
 - quatre boutons de vote avec compteurs : **❤️ Vu, aimé**, **👎 Vu, pas aimé**, **🔖 Ça me tente**, **🚫 Pas pour moi** ;
 - un fil de discussion créé automatiquement, ouvert par une question et un rappel anti-spoil.
 
@@ -13,7 +13,7 @@ Chaque membre a un seul vote par anime. Il peut le changer à tout moment, ou l'
 | Commande | Qui | Effet |
 | --- | --- | --- |
 | `/watchlist` | tout le monde | Liste privée des animes marqués 🔖 « Ça me tente » |
-| `/anime poster [titre] [mal_id]` | permission « Gérer le serveur » | Poste un anime tout de suite : au hasard, ou celui choisi par son titre (avec suggestions MyAnimeList dès 3 lettres) ou par son id MyAnimeList |
+| `/anime poster [titre] [anilist_id]` | permission « Gérer le serveur » | Poste un anime tout de suite : au hasard, ou celui choisi par son titre (avec suggestions pendant la saisie) ou par son id AniList |
 | `/anime recap` | permission « Gérer le serveur » | Poste le récap des 7 derniers jours tout de suite |
 
 ## Fonctionnement
@@ -23,6 +23,7 @@ Le bot tourne sur **Cloudflare Workers**, sans serveur à maintenir :
 - Discord envoie les commandes, clics et saisies à l'URL du Worker (« Interactions Endpoint URL »). Chaque requête est vérifiée avec la clé publique de l'application.
 - Un **Cron Trigger** réveille le Worker toutes les heures. À `DAILY_HOUR` (10h par défaut, heure de `TIMEZONE`), il poste l'anime du jour ; le jour `RECAP_WEEKDAY` à `RECAP_HOUR`, il poste le récap. Les changements d'heure été/hiver sont gérés.
 - Les posts et les votes sont stockés dans **Cloudflare D1** (SQLite). Les tables sont créées automatiquement.
+- Les fiches viennent d'un **catalogue** rangé dans D1 : les 2000 animes les plus populaires d'AniList. AniList refuse les requêtes venant de Cloudflare Workers, donc le catalogue est mis à jour chaque lundi par la GitHub Action « Catalogue AniList », qui tourne sur les serveurs de GitHub. Pendant une commande, le Worker ne lit que sa base : tout répond instantanément.
 
 Le bot n'ayant pas de connexion permanente à Discord, il apparaît « hors ligne » dans la liste des membres. Il fonctionne pourtant normalement.
 
@@ -65,7 +66,15 @@ Les secrets ne sont jamais écrasés par un redéploiement.
 
 ### 5. Initialiser
 
-Ouvrez `https://anime-du-jour.<votre-sous-domaine>.workers.dev/setup` dans votre navigateur. La réponse doit contenir `"ok": true` : les tables sont créées et les commandes slash enregistrées.
+Ouvrez `https://anime-du-jour.<votre-sous-domaine>.workers.dev/setup` dans votre navigateur. La réponse doit contenir `"ok": true` : les tables sont créées et les commandes slash enregistrées. Le champ `catalogue` indique combien d'animes sont disponibles.
+
+### 5 bis. Remplir le catalogue
+
+1. Cloudflare → **My Profile → API Tokens → Create Token → Create Custom Token**. Nom : `anime-du-jour catalogue`. Permission : **Account → D1 → Edit**, sur votre compte uniquement. Créez-le et copiez le token (il ne s'affiche qu'une fois).
+2. GitHub → dépôt → **Settings → Secrets and variables → Actions → New repository secret**. Nom : `CLOUDFLARE_API_TOKEN`, valeur : le token.
+3. GitHub → **Actions → Catalogue AniList → Run workflow**. Comptez 2 à 3 minutes. Ensuite, l'action se relance seule chaque lundi.
+
+`CLOUDFLARE_ACCOUNT_ID` est indiqué dans `.github/workflows/catalog.yml` : remplacez-le si vous installez le bot sur un autre compte.
 
 ### 6. Brancher Discord sur le Worker
 
@@ -75,25 +84,7 @@ Testez avec `/anime poster` sur votre serveur.
 
 ## Migrer depuis Railway
 
-Faites la bascule d'une traite, en dehors de l'heure du post quotidien, pour éviter un post en double ou manqué.
-
-1. **Exporter les données (facultatif).** Sans export, le bot repart de zéro : numérotation à #1, votes vides, animes déjà postés de nouveau possibles. Pour garder l'historique, avec la [CLI Railway](https://docs.railway.com/guides/cli) :
-
-   ```bash
-   railway ssh
-   ```
-
-   Puis, dans le terminal du conteneur (adaptez le chemin si votre `DB_PATH` est différent) :
-
-   ```bash
-   node -e 'const{DatabaseSync}=require("node:sqlite");const d=new DatabaseSync("/data/anime-du-jour-prod.db");const q=String.fromCharCode(39);const l=v=>v==null?"NULL":typeof v=="string"?q+v.split(q).join(q+q)+q:String(v);for(const t of["posts","votes"])for(const r of d.prepare("SELECT * FROM "+t).all()){const c=Object.keys(r);console.log("INSERT INTO "+t+" ("+c.join(", ")+") VALUES ("+c.map(k=>l(r[k])).join(", ")+");")}' 2>/dev/null
-   ```
-
-   Copiez toutes les lignes `INSERT INTO …` affichées. Faites cet export **avant** de fusionner la migration : ensuite, Railway ne pourra plus reconstruire le bot.
-2. Suivez les étapes 1 à 5 de l'installation ci-dessus.
-3. **Importer les données (si exportées)**, avant tout nouveau post : Cloudflare → D1 → `anime-du-jour` → **Console**, collez les lignes `INSERT INTO …` et exécutez. Le script `scripts/export-railway.mjs` fait le même export à partir d'un fichier de base local.
-4. **Arrêter Railway** : service → **Settings → Delete Service** (ou supprimez le déploiement actif).
-5. Faites l'étape 6 (Interactions Endpoint URL) et testez avec `/anime poster`.
+La migration vers Cloudflare a été faite le 29 décembre 2026, en repartant de zéro (le service Railway était hors ligne). Pour refaire une migration : suivez l'installation ci-dessus, puis supprimez le service Railway (**Settings → Delete Service**) avant de brancher l'Interactions Endpoint URL, pour éviter les posts en double.
 
 ## Développement
 
@@ -127,7 +118,8 @@ npm run deploy
 - `src/bot.js` : post quotidien, récap, votes, commandes, autocomplétion
 - `src/messages.js` : embeds, boutons et textes (design A)
 - `src/discord.js` : API Discord et vérification des signatures
-- `src/jikan.js` : requêtes à MyAnimeList via l'API Jikan, converties au format de la fiche
+- `src/catalog.js` : catalogue d'animes dans D1 (recherche, tirage au hasard, fiche)
+- `scripts/build-catalog.mjs` et `.github/workflows/catalog.yml` : construction hebdomadaire du catalogue depuis AniList
 - `src/db.js` : stockage D1 des posts et des votes
 - `src/commands.js` : définition des commandes slash
 - `src/config.js` : configuration et heure locale
@@ -135,5 +127,5 @@ npm run deploy
 
 ## Limites connues
 
-- MyAnimeList ne fournit les synopsis qu'en anglais. Le reste de la fiche est traduit.
-- Le bot utilisait AniList à l'origine. AniList bloque les adresses IP de Cloudflare Workers, d'où le passage à MyAnimeList.
+- AniList ne fournit les synopsis qu'en anglais. Le reste de la fiche est traduit.
+- Seuls les animes du catalogue peuvent être postés (les 2000 plus populaires d'AniList). Pour l'agrandir, lancez l'action à la main avec une taille plus grande, ou changez la valeur par défaut dans `.github/workflows/catalog.yml`.

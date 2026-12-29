@@ -17,7 +17,7 @@ import {
 
 const frieren = {
   id: 154587,
-  siteUrl: 'https://myanimelist.net/anime/52991',
+  siteUrl: 'https://anilist.co/anime/154587',
   title: { romaji: 'Sousou no Frieren', english: "Frieren: Beyond Journey's End", native: '葬送のフリーレン' },
   description:
     'The adventure is over but life goes on for an elf mage just beginning to learn what living is all about.<br><br>(Source: Crunchyroll)<br><br><i>Notes: Includes the extended first episode.</i>',
@@ -29,7 +29,7 @@ const frieren = {
   duration: 24,
   status: 'FINISHED',
   source: 'MANGA',
-  score: 9.3,
+  averageScore: 91,
   genres: ['Adventure', 'Drama', 'Fantasy'],
   bannerImage: 'https://example.org/banner.jpg',
   coverImage: { extraLarge: 'https://example.org/xl.jpg', large: 'https://example.org/l.jpg', color: '#6f9fbf' },
@@ -48,8 +48,7 @@ test('la fiche reprend les infos du design A', () => {
   assert.equal(f['📅 Diffusion'], 'Automne 2023');
   assert.equal(f['🎬 Studio'], 'Madhouse');
   assert.equal(f['📺 Format'], 'TV · 28 ép. · 24 min');
-  assert.equal(f['⭐ Note MyAnimeList'], '9,30 / 10');
-  assert.equal(e.footer.text.startsWith('Source : MyAnimeList'), true);
+  assert.equal(f['⭐ Note AniList'], '91 / 100');
   assert.equal(f['📖 Source'], 'Manga');
   assert.equal(f['✅ Statut'], 'Terminé');
   assert.equal(f['🏷️ Genres'], 'Aventure · Drame · Fantasy');
@@ -78,14 +77,13 @@ test('en-tête du jour en français', () => {
   assert.equal(h, "🌸 **L'anime du jour** · mercredi 18 novembre · #142");
 });
 
-test('boutons : 2 + 3 (dont lien MyAnimeList) avec compteurs', () => {
-  const rows = buildVoteRows(7, { liked: 14, disliked: 2, want: 9, skip: 1 }, 'https://myanimelist.net/anime/1');
+test('boutons : 2 + 3 (dont lien AniList) avec compteurs', () => {
+  const rows = buildVoteRows(7, { liked: 14, disliked: 2, want: 9, skip: 1 }, 'https://anilist.co/anime/1');
   assert.equal(rows.length, 2);
   assert.deepEqual(rows[0].components.map((c) => c.custom_id), ['vote:7:liked', 'vote:7:disliked']);
   assert.equal(rows[0].components[0].label, 'Vu, aimé · 14');
   assert.equal(rows[1].components.length, 3);
-  assert.equal(rows[1].components[2].url, 'https://myanimelist.net/anime/1');
-  assert.equal(rows[1].components[2].label, 'MyAnimeList');
+  assert.equal(rows[1].components[2].url, 'https://anilist.co/anime/1');
 });
 
 test('nom de fil limité à 100 caractères', () => {

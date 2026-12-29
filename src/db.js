@@ -1,4 +1,6 @@
 // Stockage des posts et des votes dans Cloudflare D1 (SQLite).
+import { CATALOG_SCHEMA } from './catalog.js';
+
 export const CHOICES = ['liked', 'disliked', 'want', 'skip'];
 
 export const SCHEMA = [
@@ -22,6 +24,7 @@ export const SCHEMA = [
     PRIMARY KEY (post_id, user_id)
   )`,
   `CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+  CATALOG_SCHEMA,
 ];
 
 export function createDb(d1) {
@@ -37,7 +40,6 @@ export function createDb(d1) {
     async setMeta(key, value) {
       await q('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value', key, value).run();
     },
-    // La colonne anilist_id garde son nom historique : elle contient l'id MyAnimeList.
     async createPost({ animeId, title, color, siteUrl, postedAt = Date.now(), auto = true }) {
       const row = await q(
         'INSERT INTO posts (anilist_id, title, color, site_url, posted_at, auto) VALUES (?, ?, ?, ?, ?, ?) RETURNING id',

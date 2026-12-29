@@ -1,4 +1,3 @@
-import { getAnimeById, pickRandomAnime, searchAnime } from './jikan.js';
 import { COMMANDS } from './commands.js';
 import { localTime } from './config.js';
 import { CHOICES } from './db.js';
@@ -34,7 +33,7 @@ function readOptions(data) {
   return { subcommand, options, get: (name) => options.find((o) => o.name === name)?.value ?? null };
 }
 
-export function createBot({ config, db, discord }) {
+export function createBot({ config, db, discord, catalog }) {
   // Id de l'application et du serveur : configuration, sinon déduits une fois puis mémorisés en base
   async function resolveIds() {
     let applicationId = config.applicationId ?? (await db.getMeta('application_id'));
@@ -53,8 +52,8 @@ export function createBot({ config, db, discord }) {
 
   async function postDailyAnime({ animeId, auto = false } = {}) {
     const media = animeId
-      ? await getAnimeById(animeId)
-      : await pickRandomAnime({ excludeIds: await db.postedAnimeIds(), minScore: config.minScore, poolSize: config.poolSize });
+      ? await catalog.get(animeId)
+      : await catalog.random({ minScore: config.minScore, poolSize: config.poolSize });
     const title = displayTitle(media);
     const postId = await db.createPost({ animeId: media.id, title, color: media.coverImage?.color, siteUrl: media.siteUrl, auto });
 
@@ -80,7 +79,7 @@ export function createBot({ config, db, discord }) {
     }
 
     await db.attachMessage(postId, { channelId: config.channelId, messageId: message.id, threadId });
-    console.log(`[post] #${postId} ${title} (MyAnimeList ${media.id})`);
+    console.log(`[post] #${postId} ${title} (AniList ${media.id})`);
     return { postId, title };
   }
 
@@ -152,12 +151,12 @@ export function createBot({ config, db, discord }) {
 
   // --- Interactions -----------------------------------------------------
 
-  async function resolveAnimeOption(titre, malId) {
-    if (malId) return malId;
+  async function resolveAnimeOption(titre, anilistId) {
+    if (anilistId) return anilistId;
     if (!titre) return undefined;
     if (/^\d+$/.test(titre)) return Number(titre);
-    const [first] = await searchAnime(titre, { limit: 1 });
-    if (!first) throw new Error(`Aucun anime trouvé sur MyAnimeList pour « ${titre} ».`);
+    const [first] = await catalog.search(titre, { limit: 1 });
+    if (!first) throw new Error(`Aucun anime du catalogue ne correspond à « ${titre} ».`);
     return first.id;
   }
 
@@ -165,10 +164,9 @@ export function createBot({ config, db, discord }) {
     const focused = readOptions(interaction.data).options.find((o) => o.focused);
     const typed = String(focused?.value ?? '').trim();
     let choices = [];
-    // Jikan exige au moins 3 caractères
-    if (typed.length >= 3) {
+    if (typed.length >= 2) {
       try {
-        const [results, posted] = await Promise.all([searchAnime(typed, { limit: 10, timeout: 2500 }), db.postedAnimeIds()]);
+        const [results, posted] = await Promise.all([catalog.search(typed, { limit: 10 }), db.postedAnimeIds()]);
         choices = results.map((m) => ({ name: autocompleteLabel(m, posted.has(m.id)), value: String(m.id) }));
       } catch (err) {
         console.error('[autocomplete]', err.message);
@@ -183,7 +181,7 @@ export function createBot({ config, db, discord }) {
   function deferred(interaction, ctx, work) {
     let timer;
     const deadline = new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error('la source des fiches met trop de temps à répondre. Réessayez dans un instant.')), DEFERRED_DEADLINE_MS);
+      timer = setTimeout(() => reject(new Error('la commande a pris trop de temps. Réessayez dans un instant.')), DEFERRED_DEADLINE_MS);
     });
     ctx.waitUntil(
       Promise.race([work(), deadline])
@@ -215,7 +213,7 @@ export function createBot({ config, db, discord }) {
 
     if (name === 'anime' && opts.subcommand === 'poster') {
       return deferred(interaction, ctx, async () => {
-        const animeId = await resolveAnimeOption(opts.get('titre'), opts.get('mal_id'));
+        const animeId = await resolveAnimeOption(opts.get('titre'), opts.get('anilist_id'));
         const { postId, title } = await postDailyAnime({ animeId });
         return `✅ Posté : **${title}** (#${postId}) dans <#${config.channelId}>.`;
       });

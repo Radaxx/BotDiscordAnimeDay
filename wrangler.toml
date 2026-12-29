@@ -24,7 +24,7 @@ DAILY_HOUR = "10"
 # 0 = dimanche … 6 = samedi
 RECAP_WEEKDAY = "0"
 RECAP_HOUR = "20"
-MIN_SCORE = "7"
+MIN_SCORE = "70"
 POOL_SIZE = "1000"
 
 # Secrets (jamais dans ce fichier) : DISCORD_TOKEN et DISCORD_PUBLIC_KEY,

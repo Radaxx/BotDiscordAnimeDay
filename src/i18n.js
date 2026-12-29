@@ -1,14 +1,8 @@
-// Traductions FR des valeurs renvoyées par MyAnimeList (normalisées dans jikan.js).
+// Traductions FR des valeurs renvoyées par AniList.
 
 export const GENRES = {
   Action: 'Action',
   Adventure: 'Aventure',
-  'Avant Garde': 'Avant-garde',
-  'Award Winning': 'Primé',
-  'Boys Love': 'Boys love',
-  'Girls Love': 'Girls love',
-  Gourmet: 'Gastronomie',
-  Suspense: 'Suspense',
   Comedy: 'Comédie',
   Drama: 'Drame',
   Ecchi: 'Ecchi',
@@ -62,10 +56,6 @@ export const SOURCES = {
   WEB_NOVEL: 'Web novel',
   WEB_MANGA: 'Webtoon',
   ONE_SHOT: 'One-shot',
-  FOUR_KOMA: 'Manga 4 cases',
-  CARD_GAME: 'Jeu de cartes',
-  BOOK: 'Livre',
-  MUSIC: 'Musique',
   OTHER: 'Autre',
 };
 

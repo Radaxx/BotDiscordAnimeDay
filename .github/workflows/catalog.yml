@@ -1,0 +1,49 @@
+# Met à jour chaque semaine le catalogue d'animes du bot à partir d'AniList.
+# AniList refuse les requêtes venant de Cloudflare Workers : le catalogue est donc
+# récupéré ici, sur les serveurs de GitHub, puis importé dans la base D1 du bot.
+#
+# Secret requis (Settings → Secrets and variables → Actions) :
+#   CLOUDFLARE_API_TOKEN : token Cloudflare avec la permission « D1 : Edit »
+name: Catalogue AniList
+
+on:
+  schedule:
+    - cron: '17 3 * * 1' # chaque lundi à 03:17 UTC
+  workflow_dispatch:
+    inputs:
+      size:
+        description: "Nombre d'animes à récupérer"
+        default: '2000'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalog
+  cancel-in-progress: false
+
+jobs:
+  catalog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: d0485990eb105657a9978305a39008a4
+      CATALOG_SIZE: ${{ inputs.size || '2000' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Vérifier le secret
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::error::Ajoutez le secret CLOUDFLARE_API_TOKEN dans les réglages du dépôt."
+            exit 1
+          fi
+      - name: Récupérer le catalogue AniList
+        run: node scripts/build-catalog.mjs catalog.sql
+      - name: Importer dans D1
+        run: npx wrangler d1 execute anime-du-jour --remote --file catalog.sql --yes

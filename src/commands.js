@@ -13,7 +13,7 @@ export const COMMANDS = [
         description: "Poster l'anime du jour maintenant",
         options: [
           { type: OptionType.String, name: 'titre', description: 'Choisir un anime par son titre', autocomplete: true, max_length: 100 },
-          { type: OptionType.Integer, name: 'mal_id', description: 'Choisir un anime par son id MyAnimeList' },
+          { type: OptionType.Integer, name: 'anilist_id', description: 'Choisir un anime par son id AniList' },
         ],
       },
       { type: OptionType.Subcommand, name: 'recap', description: 'Poster le récap des 7 derniers jours maintenant' },
