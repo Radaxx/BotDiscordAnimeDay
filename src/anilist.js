@@ -1,6 +1,7 @@
 // Accès à l'API GraphQL publique d'AniList (aucune clé requise).
 const ENDPOINT = 'https://graphql.anilist.co';
 const PER_PAGE = 50;
+const USER_AGENT = 'AnimeDuJourBot/2.0 (+https://github.com/Radaxx/BotDiscordAnimeDay)';
 
 const MEDIA_FIELDS = `
   id
@@ -25,11 +26,18 @@ const MEDIA_FIELDS = `
 async function query(gql, variables) {
   const res = await fetch(ENDPOINT, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      // Sans User-Agent (cas par défaut sur Cloudflare Workers), AniList refuse la requête
+      'User-Agent': USER_AGENT,
+    },
     body: JSON.stringify({ query: gql, variables }),
   });
   if (!res.ok) {
-    throw new Error(`AniList a répondu ${res.status} ${res.statusText}`);
+    const detail = (await res.text().catch(() => '')).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
+    const ray = res.headers?.get?.('cf-ray');
+    throw new Error(`AniList a répondu ${res.status} ${res.statusText}${detail ? ` : ${detail}` : ''}${ray ? ` (ray ${ray})` : ''}`);
   }
   const json = await res.json();
   if (json.errors?.length) {

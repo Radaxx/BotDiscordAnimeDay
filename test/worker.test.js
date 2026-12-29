@@ -27,8 +27,9 @@ const FRIEREN = {
 };
 
 // Fausse réponse AniList pour toutes les requêtes GraphQL
-globalThis.fetch = async (url) => {
+globalThis.fetch = async (url, opts) => {
   assert.equal(String(url), 'https://graphql.anilist.co');
+  assert.match(opts.headers['User-Agent'], /^AnimeDuJourBot\//);
   return { ok: true, json: async () => ({ data: { Media: FRIEREN, Page: { media: [FRIEREN] } } }) };
 };
 
@@ -125,6 +126,28 @@ test('ancien message (avant migration) : vote refusé', async () => {
   const res = await bot.handleInteraction(button(`vote:${id}:liked`, 'ancien'), ctx);
   assert.match(res.data.content, /plus disponible/);
   assert.deepEqual(await db.counts(id), { liked: 0, disliked: 0, want: 0, skip: 0 });
+});
+
+test('erreur AniList : le détail de la réponse est remonté', async () => {
+  const saved = globalThis.fetch;
+  globalThis.fetch = async () => ({
+    ok: false, status: 403, statusText: 'Forbidden',
+    text: async () => '<html><h1>Access denied</h1> error code: 1020</html>',
+    headers: new Headers({ 'cf-ray': 'abc123' }),
+  });
+  try {
+    const res = await bot.handleInteraction(
+      { type: InteractionType.ApplicationCommand, application_id: 'appX', token: 'tok', member: { user: { id: 'a' } },
+        data: { name: 'anime', options: [{ type: 1, name: 'poster', options: [] }] } },
+      ctx,
+    );
+    assert.equal(res.type, ResponseType.DeferredChannelMessage);
+    await flush();
+    const msg = discord.calls.find((c) => c[0] === 'editOriginal')[3].content;
+    assert.match(msg, /AniList a répondu 403 Forbidden : Access denied error code: 1020 \(ray abc123\)/);
+  } finally {
+    globalThis.fetch = saved;
+  }
 });
 
 test('vote sur un post inconnu', async () => {
