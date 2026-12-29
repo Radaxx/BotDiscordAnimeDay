@@ -65,7 +65,9 @@ beforeEach(async () => {
   pending = [];
 });
 
-const button = (custom_id) => ({ type: InteractionType.MessageComponent, token: 't', member: { user: { id: 'u1' } }, data: { custom_id } });
+const button = (custom_id, messageId = 'm1') => ({
+  type: InteractionType.MessageComponent, token: 't', member: { user: { id: 'u1' } }, message: { id: messageId }, data: { custom_id },
+});
 
 test('heure locale de Paris, été comme hiver', () => {
   assert.deepEqual(localTime(new Date('2026-07-01T08:00:00Z'), 'Europe/Paris'), { hour: 10, weekday: 3 });
@@ -115,6 +117,14 @@ test('vote : confirmation privée immédiate et compteurs mis à jour', async ()
   assert.match(undo.data.content, /Vote annulé/);
   await flush();
   assert.equal(discord.calls[1][3].components[0].components[0].label, 'Vu, aimé · 0');
+});
+
+test('ancien message (avant migration) : vote refusé', async () => {
+  const id = await db.createPost({ anilistId: 1, title: 'Frieren' });
+  await db.attachMessage(id, { channelId: 'chan', messageId: 'nouveau' });
+  const res = await bot.handleInteraction(button(`vote:${id}:liked`, 'ancien'), ctx);
+  assert.match(res.data.content, /plus disponible/);
+  assert.deepEqual(await db.counts(id), { liked: 0, disliked: 0, want: 0, skip: 0 });
 });
 
 test('vote sur un post inconnu', async () => {

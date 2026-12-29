@@ -227,7 +227,10 @@ export function createBot({ config, db, discord }) {
     const post = await db.getPost(Number(rawId));
 
     if (kind === 'vote') {
-      if (!post || !CHOICES.includes(choice)) return ephemeral("Ce vote n'est plus disponible.");
+      // Un bouton n'est valable que sur le message enregistré pour ce post
+      // (les anciens messages, postés avant la migration, ont des numéros réutilisés)
+      const fromOtherMessage = post?.message_id && interaction.message?.id && interaction.message.id !== post.message_id;
+      if (!post || fromOtherMessage || !CHOICES.includes(choice)) return ephemeral("Ce vote n'est plus disponible.");
       await db.setVote(post.id, userId, choice);
       // On confirme tout de suite ; les compteurs du post sont mis à jour en arrière-plan
       ctx.waitUntil(refreshButtons(post).catch((err) => console.error('[vote] Compteurs :', err.message)));
