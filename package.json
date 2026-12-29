@@ -1,10 +1,11 @@
 {
   "name": "botdiscordanimeday",
   "version": "1.0.0",
-  "description": "Bot Discord qui poste chaque jour un anime avec votes et fil de discussion",
-  "main": "src/index.js",
+  "description": "Bot Discord qui poste chaque jour un anime avec votes et fil de discussion (Cloudflare Workers)",
+  "main": "src/worker.js",
   "scripts": {
-    "start": "node --disable-warning=ExperimentalWarning src/index.js",
+    "dev": "wrangler dev --test-scheduled",
+    "deploy": "wrangler deploy",
     "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js"
   },
   "repository": {
@@ -16,13 +17,11 @@
     "url": "https://github.com/Radaxx/BotDiscordAnimeDay/issues"
   },
   "homepage": "https://github.com/Radaxx/BotDiscordAnimeDay#readme",
-  "dependencies": {
-    "discord.js": "^14.28.1",
-    "dotenv": "^16.6.1",
-    "node-cron": "^3.0.3"
-  },
   "type": "module",
   "engines": {
     "node": ">=22.13"
+  },
+  "devDependencies": {
+    "wrangler": "^4.170.0"
   }
 }

@@ -1,6 +1,8 @@
-import { MessageFlags, PermissionFlagsBits, SlashCommandBuilder, ThreadAutoArchiveDuration } from 'discord.js';
 import { getAnimeById, pickRandomAnime, searchAnime } from './anilist.js';
+import { COMMANDS } from './commands.js';
+import { localTime } from './config.js';
 import { CHOICES } from './db.js';
+import { EPHEMERAL, InteractionType, ResponseType } from './discord.js';
 import {
   autocompleteLabel,
   buildAnimeEmbed,
@@ -13,103 +15,85 @@ import {
   threadName,
 } from './messages.js';
 
-const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+const WEEK_MS = 7 * 24 * HOUR_MS;
 
-export const commands = [
-  new SlashCommandBuilder()
-    .setName('anime')
-    .setDescription('Administration du bot Anime du Jour')
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
-    .addSubcommand((sc) =>
-      sc
-        .setName('poster')
-        .setDescription("Poster l'anime du jour maintenant")
-        .addStringOption((o) =>
-          o.setName('titre').setDescription('Choisir un anime par son titre').setAutocomplete(true).setMaxLength(100),
-        )
-        .addIntegerOption((o) => o.setName('anilist_id').setDescription('Choisir un anime par son id AniList')),
-    )
-    .addSubcommand((sc) => sc.setName('recap').setDescription('Poster le récap des 7 derniers jours maintenant')),
-  new SlashCommandBuilder().setName('watchlist').setDescription('Les animes que tu as marqués « Ça me tente »'),
-].map((c) => c.toJSON());
+const ephemeral = (content, extra = {}) => ({
+  type: ResponseType.ChannelMessage,
+  data: { content, flags: EPHEMERAL, ...extra },
+});
 
-export function createBot({ client, db, config }) {
-  async function getChannel() {
-    const channel = await client.channels.fetch(config.channelId);
-    if (!channel?.isTextBased()) throw new Error(`Le salon ${config.channelId} est introuvable ou n'est pas textuel.`);
-    return channel;
+// Options d'une commande (en descendant dans la sous-commande éventuelle)
+function readOptions(data) {
+  let options = data.options ?? [];
+  let subcommand = null;
+  if (options[0]?.type === 1) {
+    subcommand = options[0].name;
+    options = options[0].options ?? [];
   }
+  return { subcommand, options, get: (name) => options.find((o) => o.name === name)?.value ?? null };
+}
 
-  async function postDailyAnime({ anilistId } = {}) {
+export function createBot({ config, db, discord }) {
+  async function postDailyAnime({ anilistId, auto = false } = {}) {
     const media = anilistId
       ? await getAnimeById(anilistId)
-      : await pickRandomAnime({ excludeIds: db.postedAnilistIds(), minScore: config.minScore, poolSize: config.poolSize });
+      : await pickRandomAnime({ excludeIds: await db.postedAnilistIds(), minScore: config.minScore, poolSize: config.poolSize });
     const title = displayTitle(media);
-    const postId = db.createPost({ anilistId: media.id, title, color: media.coverImage?.color, siteUrl: media.siteUrl });
+    const postId = await db.createPost({ anilistId: media.id, title, color: media.coverImage?.color, siteUrl: media.siteUrl, auto });
 
+    let message;
     try {
-      const channel = await getChannel();
-      const message = await channel.send({
+      message = await discord.sendMessage(config.channelId, {
         content: formatDayHeader(new Date(), postId, config.timezone),
         embeds: [buildAnimeEmbed(media, postId)],
-        components: buildVoteRows(postId, db.counts(postId), media.siteUrl),
+        components: buildVoteRows(postId, await db.counts(postId), media.siteUrl),
       });
-
-      let threadId = null;
-      try {
-        const thread = await message.startThread({ name: threadName(title), autoArchiveDuration: ThreadAutoArchiveDuration.OneWeek });
-        await thread.send(buildThreadStarter(title));
-        threadId = thread.id;
-      } catch (err) {
-        console.error('[thread] Impossible de créer le fil :', err.message);
-      }
-
-      db.attachMessage(postId, { channelId: channel.id, messageId: message.id, threadId });
-      console.log(`[post] #${postId} ${title} (AniList ${media.id})`);
-      return { postId, title };
     } catch (err) {
-      db.deletePost(postId);
+      await db.deletePost(postId);
       throw err;
     }
-  }
 
-  async function refreshButtons(post) {
-    const channel = await client.channels.fetch(post.channel_id);
-    const message = await channel.messages.fetch(post.message_id);
-    await message.edit({ components: buildVoteRows(post.id, db.counts(post.id), post.site_url) });
-  }
-
-  async function postWeeklyRecap() {
-    const to = new Date();
-    const from = new Date(to.getTime() - WEEK_MS);
-    const posts = db.postsSince(from.getTime());
-    if (!posts.length) {
-      console.log('[recap] Aucun post cette semaine, récap ignoré.');
-      return false;
+    let threadId = null;
+    try {
+      const thread = await discord.startThread(config.channelId, message.id, threadName(title));
+      await discord.sendMessage(thread.id, { content: buildThreadStarter(title) });
+      threadId = thread.id;
+    } catch (err) {
+      console.error('[thread] Impossible de créer le fil :', err.message);
     }
+
+    await db.attachMessage(postId, { channelId: config.channelId, messageId: message.id, threadId });
+    console.log(`[post] #${postId} ${title} (AniList ${media.id})`);
+    return { postId, title };
+  }
+
+  async function postWeeklyRecap(now = Date.now()) {
+    const from = new Date(now - WEEK_MS);
+    const posts = await db.postsSince(from.getTime());
+    if (!posts.length) return false;
 
     const entries = [];
     for (const post of posts) {
       let threadMessages = 0;
       if (post.thread_id) {
         try {
-          const thread = await client.channels.fetch(post.thread_id);
-          // messageCount inclut le message d'ouverture du bot
-          threadMessages = Math.max(0, (thread?.messageCount ?? 0) - 1);
+          const thread = await discord.getChannel(post.thread_id);
+          // message_count inclut le message d'ouverture du bot
+          threadMessages = Math.max(0, (thread?.message_count ?? 0) - 1);
         } catch {
           /* fil supprimé */
         }
       }
-      entries.push({ post, counts: db.counts(post.id), threadMessages });
+      entries.push({ post, counts: await db.counts(post.id), threadMessages });
     }
 
-    const channel = await getChannel();
-    await channel.send({
+    await discord.sendMessage(config.channelId, {
       embeds: [
         buildRecapEmbed(entries, {
           from,
-          to,
-          voters: db.votersSince(from.getTime()),
+          to: new Date(now),
+          voters: await db.votersSince(from.getTime()),
           timeZone: config.timezone,
           guildId: config.guildId,
         }),
@@ -119,57 +103,38 @@ export function createBot({ client, db, config }) {
     return true;
   }
 
-  async function handleVote(interaction, postId, choice) {
-    const post = db.getPost(postId);
-    if (!post || !CHOICES.includes(choice)) {
-      await interaction.reply({ content: "Ce vote n'est plus disponible.", flags: MessageFlags.Ephemeral });
-      return;
-    }
-    db.setVote(postId, interaction.user.id, choice);
-    // Met à jour les compteurs sur le message, puis confirme en privé
-    await interaction.update({ components: buildVoteRows(postId, db.counts(postId), post.site_url) });
-    await interaction.followUp({ ...buildVoteConfirmation(postId, choice, post.title), flags: MessageFlags.Ephemeral });
-  }
-
-  async function handleUnvote(interaction, postId) {
-    const post = db.getPost(postId);
-    const removed = post ? db.removeVote(postId, interaction.user.id) : false;
-    await interaction.update({
-      content: removed ? `↩️ Vote annulé pour *${post.title}*.` : "Tu n'avais pas de vote sur cet anime.",
-      components: [],
+  async function refreshButtons(post) {
+    await discord.editMessage(post.channel_id, post.message_id, {
+      components: buildVoteRows(post.id, await db.counts(post.id), post.site_url),
     });
-    if (removed) await refreshButtons(post);
   }
 
-  async function handleCommand(interaction) {
-    if (interaction.commandName === 'watchlist') {
-      const items = db.watchlist(interaction.user.id);
-      const content = items.length
-        ? `🔖 **Ta watchlist** (${items.length})\n` +
-          items.map((p) => `• [${p.title}](<${p.site_url}>) · anime du jour #${p.id}`).join('\n')
-        : 'Ta watchlist est vide. Clique sur **🔖 Ça me tente** sous un anime du jour pour l\'y ajouter.';
-      await interaction.reply({ content, flags: MessageFlags.Ephemeral });
-      return;
-    }
+  // Crée les tables et (ré)enregistre les commandes si leur définition a changé
+  async function setup({ force = false } = {}) {
+    await db.setup();
+    const wanted = JSON.stringify(COMMANDS);
+    if (!force && (await db.getMeta('commands')) === wanted) return { commands: 'déjà à jour' };
+    await discord.registerGuildCommands(config.guildId, COMMANDS);
+    await db.setMeta('commands', wanted);
+    return { commands: 'enregistrées' };
+  }
 
-    if (interaction.commandName === 'anime') {
-      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-      const sub = interaction.options.getSubcommand();
-      if (sub === 'poster') {
-        const anilistId = await resolveAnimeOption(
-          interaction.options.getString('titre'),
-          interaction.options.getInteger('anilist_id'),
-        );
-        const { postId, title } = await postDailyAnime({ anilistId });
-        await interaction.editReply(`✅ Posté : **${title}** (#${postId}) dans <#${config.channelId}>.`);
-      } else if (sub === 'recap') {
-        const posted = await postWeeklyRecap();
-        await interaction.editReply(posted ? '✅ Récap posté.' : "Aucun anime posté ces 7 derniers jours, pas de récap.");
-      }
+  // Appelé toutes les heures par le Cron Trigger ; décide selon l'heure locale
+  async function scheduled(time = Date.now()) {
+    await setup();
+    const { hour, weekday } = localTime(new Date(time), config.timezone);
+    if (hour === config.dailyHour) {
+      // Garde-fou si le cron se déclenche deux fois dans la même heure
+      if (await db.hasAutoPostSince(time - 20 * HOUR_MS)) console.log('[post] Déjà posté aujourd\'hui, ignoré.');
+      else await postDailyAnime({ auto: true });
+    }
+    if (weekday === config.recapWeekday && hour === config.recapHour) {
+      await postWeeklyRecap(time);
     }
   }
 
-  // Valeur de l'option « titre » : un id (choisi dans l'autocomplétion) ou un texte libre
+  // --- Interactions -----------------------------------------------------
+
   async function resolveAnimeOption(titre, anilistId) {
     if (anilistId) return anilistId;
     if (!titre) return undefined;
@@ -179,40 +144,106 @@ export function createBot({ client, db, config }) {
     return first.id;
   }
 
-  async function handleAutocomplete(interaction) {
-    const typed = interaction.options.getFocused().trim();
-    if (typed.length < 2) return interaction.respond([]);
-    let results = [];
-    try {
-      results = await searchAnime(typed, { limit: 10 });
-    } catch (err) {
-      console.error('[autocomplete]', err.message);
-    }
-    const posted = db.postedAnilistIds();
-    await interaction.respond(results.map((m) => ({ name: autocompleteLabel(m, posted.has(m.id)), value: String(m.id) })));
-  }
-
-  async function handleInteraction(interaction) {
-    try {
-      if (interaction.isAutocomplete()) return await handleAutocomplete(interaction);
-      if (interaction.isChatInputCommand()) return await handleCommand(interaction);
-      if (!interaction.isButton()) return;
-      const [kind, rawId, choice] = interaction.customId.split(':');
-      const postId = Number(rawId);
-      if (kind === 'vote') return await handleVote(interaction, postId, choice);
-      if (kind === 'unvote') return await handleUnvote(interaction, postId);
-    } catch (err) {
-      console.error('[interaction]', err);
-      const payload = { content: `❌ Une erreur est survenue : ${err.message}`, flags: MessageFlags.Ephemeral };
+  async function onAutocomplete(interaction) {
+    const focused = readOptions(interaction.data).options.find((o) => o.focused);
+    const typed = String(focused?.value ?? '').trim();
+    let choices = [];
+    if (typed.length >= 2) {
       try {
-        if (interaction.deferred && !interaction.replied) await interaction.editReply(payload.content);
-        else if (interaction.replied || interaction.deferred) await interaction.followUp(payload);
-        else await interaction.reply(payload);
-      } catch {
-        /* interaction expirée */
+        const [results, posted] = await Promise.all([searchAnime(typed, { limit: 10 }), db.postedAnilistIds()]);
+        choices = results.map((m) => ({ name: autocompleteLabel(m, posted.has(m.id)), value: String(m.id) }));
+      } catch (err) {
+        console.error('[autocomplete]', err.message);
       }
     }
+    return { type: ResponseType.AutocompleteResult, data: { choices } };
   }
 
-  return { postDailyAnime, postWeeklyRecap, handleInteraction };
+  // Les commandes d'admin peuvent dépasser 3 s : réponse différée puis mise à jour
+  function deferred(interaction, ctx, work) {
+    ctx.waitUntil(
+      work()
+        .then((content) => discord.editOriginal(interaction.token, { content }))
+        .catch((err) => {
+          console.error('[commande]', err);
+          return discord.editOriginal(interaction.token, { content: `❌ Une erreur est survenue : ${err.message}` });
+        }),
+    );
+    return { type: ResponseType.DeferredChannelMessage, data: { flags: EPHEMERAL } };
+  }
+
+  async function onCommand(interaction, ctx, userId) {
+    const { name } = interaction.data;
+    const opts = readOptions(interaction.data);
+
+    if (name === 'watchlist') {
+      const items = await db.watchlist(userId);
+      return ephemeral(
+        items.length
+          ? `🔖 **Ta watchlist** (${items.length})\n` +
+              items.map((p) => `• [${p.title}](<${p.site_url}>) · anime du jour #${p.id}`).join('\n')
+          : "Ta watchlist est vide. Clique sur **🔖 Ça me tente** sous un anime du jour pour l'y ajouter.",
+      );
+    }
+
+    if (name === 'anime' && opts.subcommand === 'poster') {
+      return deferred(interaction, ctx, async () => {
+        const anilistId = await resolveAnimeOption(opts.get('titre'), opts.get('anilist_id'));
+        const { postId, title } = await postDailyAnime({ anilistId });
+        return `✅ Posté : **${title}** (#${postId}) dans <#${config.channelId}>.`;
+      });
+    }
+
+    if (name === 'anime' && opts.subcommand === 'recap') {
+      return deferred(interaction, ctx, async () =>
+        (await postWeeklyRecap()) ? '✅ Récap posté.' : 'Aucun anime posté ces 7 derniers jours, pas de récap.',
+      );
+    }
+
+    return ephemeral('Commande inconnue.');
+  }
+
+  async function onComponent(interaction, ctx, userId) {
+    const [kind, rawId, choice] = interaction.data.custom_id.split(':');
+    const post = await db.getPost(Number(rawId));
+
+    if (kind === 'vote') {
+      if (!post || !CHOICES.includes(choice)) return ephemeral("Ce vote n'est plus disponible.");
+      await db.setVote(post.id, userId, choice);
+      // On confirme tout de suite ; les compteurs du post sont mis à jour en arrière-plan
+      ctx.waitUntil(refreshButtons(post).catch((err) => console.error('[vote] Compteurs :', err.message)));
+      const { content, components } = buildVoteConfirmation(post.id, choice, post.title);
+      return ephemeral(content, { components });
+    }
+
+    if (kind === 'unvote') {
+      const removed = post ? await db.removeVote(post.id, userId) : false;
+      if (removed) ctx.waitUntil(refreshButtons(post).catch((err) => console.error('[vote] Compteurs :', err.message)));
+      return {
+        type: ResponseType.UpdateMessage,
+        data: {
+          content: removed ? `↩️ Vote annulé pour *${post.title}*.` : "Tu n'avais pas de vote sur cet anime.",
+          components: [],
+        },
+      };
+    }
+
+    return ephemeral('Action inconnue.');
+  }
+
+  async function handleInteraction(interaction, ctx) {
+    if (interaction.type === InteractionType.Ping) return { type: ResponseType.Pong };
+    const userId = interaction.member?.user?.id ?? interaction.user?.id;
+    try {
+      if (interaction.type === InteractionType.Autocomplete) return await onAutocomplete(interaction);
+      if (interaction.type === InteractionType.ApplicationCommand) return await onCommand(interaction, ctx, userId);
+      if (interaction.type === InteractionType.MessageComponent) return await onComponent(interaction, ctx, userId);
+    } catch (err) {
+      console.error('[interaction]', err);
+      return ephemeral(`❌ Une erreur est survenue : ${err.message}`);
+    }
+    return ephemeral('Interaction non prise en charge.');
+  }
+
+  return { postDailyAnime, postWeeklyRecap, scheduled, setup, handleInteraction };
 }

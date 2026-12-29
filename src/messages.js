@@ -1,5 +1,6 @@
 // Construction des messages du bot (design A : « la fiche complète »).
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } from 'discord.js';
+// Tout est produit au format JSON de l'API Discord, sans bibliothèque.
+import { ButtonStyle, ComponentType } from './discord.js';
 import { FORMATS, GENRES, SEASONS, SOURCES, STATUSES, tr } from './i18n.js';
 
 export const CHOICE_META = {
@@ -72,13 +73,12 @@ export function buildAnimeEmbed(media, number) {
   const studio = media.studios?.nodes?.[0]?.name ?? '—';
   const genres = media.genres?.length ? media.genres.map((g) => tr(GENRES, g)).join(' · ') : '—';
 
-  const embed = new EmbedBuilder()
-    .setColor(parseColor(media.coverImage?.color))
-    .setAuthor({ name: `Anime du jour #${number}` })
-    .setTitle(title)
-    .setURL(media.siteUrl)
-    .setDescription([subtitle && `*${subtitle}*`, synopsis].filter(Boolean).join('\n\n') || null)
-    .addFields(
+  const embed = {
+    color: parseColor(media.coverImage?.color),
+    author: { name: `Anime du jour #${number}` },
+    title,
+    url: media.siteUrl,
+    fields: [
       { name: '📅 Diffusion', value: formatAiring(media), inline: true },
       { name: '🎬 Studio', value: studio, inline: true },
       { name: '📺 Format', value: formatFormat(media), inline: true },
@@ -86,39 +86,38 @@ export function buildAnimeEmbed(media, number) {
       { name: '📖 Source', value: tr(SOURCES, media.source), inline: true },
       { name: '✅ Statut', value: tr(STATUSES, media.status), inline: true },
       { name: '🏷️ Genres', value: genres, inline: false },
-    )
-    .setFooter({ text: 'Source : AniList · Votez ci-dessous, discutez dans le fil 🧵' });
+    ],
+    footer: { text: 'Source : AniList · Votez ci-dessous, discutez dans le fil 🧵' },
+  };
+  const description = [subtitle && `*${subtitle}*`, synopsis].filter(Boolean).join('\n\n');
+  if (description) embed.description = description;
 
+  const cover = media.coverImage?.large || media.coverImage?.extraLarge;
   const image = media.bannerImage || media.coverImage?.extraLarge || media.coverImage?.large;
-  if (image) embed.setImage(image);
-  if (media.bannerImage && (media.coverImage?.large || media.coverImage?.extraLarge)) {
-    embed.setThumbnail(media.coverImage.large || media.coverImage.extraLarge);
-  }
+  if (image) embed.image = { url: image };
+  if (media.bannerImage && cover) embed.thumbnail = { url: cover };
   return embed;
 }
 
+const row = (...components) => ({ type: ComponentType.ActionRow, components });
+
 function voteButton(postId, choice, count) {
   const meta = CHOICE_META[choice];
-  return new ButtonBuilder()
-    .setCustomId(`vote:${postId}:${choice}`)
-    .setStyle(meta.style)
-    .setEmoji(meta.emoji)
-    .setLabel(`${meta.label} · ${count}`);
+  return {
+    type: ComponentType.Button,
+    custom_id: `vote:${postId}:${choice}`,
+    style: meta.style,
+    emoji: { name: meta.emoji },
+    label: `${meta.label} · ${count}`,
+  };
 }
 
 export function buildVoteRows(postId, counts, siteUrl) {
-  const row1 = new ActionRowBuilder().addComponents(
-    voteButton(postId, 'liked', counts.liked),
-    voteButton(postId, 'disliked', counts.disliked),
-  );
-  const row2 = new ActionRowBuilder().addComponents(
-    voteButton(postId, 'want', counts.want),
-    voteButton(postId, 'skip', counts.skip),
-  );
+  const second = [voteButton(postId, 'want', counts.want), voteButton(postId, 'skip', counts.skip)];
   if (siteUrl) {
-    row2.addComponents(new ButtonBuilder().setStyle(ButtonStyle.Link).setURL(siteUrl).setEmoji('🔗').setLabel('AniList'));
+    second.push({ type: ComponentType.Button, style: ButtonStyle.Link, url: siteUrl, emoji: { name: '🔗' }, label: 'AniList' });
   }
-  return [row1, row2];
+  return [row(voteButton(postId, 'liked', counts.liked), voteButton(postId, 'disliked', counts.disliked)), row(...second)];
 }
 
 export function threadName(title) {
@@ -149,9 +148,13 @@ export function buildVoteConfirmation(postId, choice, title) {
   return {
     content: `✅ Vote enregistré : **${meta.emoji} ${meta.label}** pour *${title}*. Tu peux changer d'avis quand tu veux.`,
     components: [
-      new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId(`unvote:${postId}`).setStyle(ButtonStyle.Secondary).setEmoji('↩️').setLabel('Annuler mon vote'),
-      ),
+      row({
+        type: ComponentType.Button,
+        custom_id: `unvote:${postId}`,
+        style: ButtonStyle.Secondary,
+        emoji: { name: '↩️' },
+        label: 'Annuler mon vote',
+      }),
     ],
   };
 }
@@ -183,17 +186,19 @@ export function buildRecapEmbed(entries, { from, to, voters, timeZone, guildId }
   const mostWanted = [...entries].sort((a, b) => b.counts.want - a.counts.want)[0];
   const mostDiscussed = [...entries].sort((a, b) => (b.threadMessages ?? 0) - (a.threadMessages ?? 0))[0];
 
-  const embed = new EmbedBuilder()
-    .setColor(0xff6fa5)
-    .setTitle(`🏆 Récap de la semaine · ${fmt.format(from)} → ${fmt.format(to)}`)
-    .setDescription(lines.join('\n') || 'Aucun anime posté cette semaine.')
-    .setFooter({ text: `% = part de « aimé » parmi ceux qui l'ont vu · ${voters} votant${voters > 1 ? 's' : ''} cette semaine` });
-
+  const embed = {
+    color: 0xff6fa5,
+    title: `🏆 Récap de la semaine · ${fmt.format(from)} → ${fmt.format(to)}`,
+    description: lines.join('\n') || 'Aucun anime posté cette semaine.',
+    footer: { text: `% = part de « aimé » parmi ceux qui l'ont vu · ${voters} votant${voters > 1 ? 's' : ''} cette semaine` },
+    fields: [],
+  };
   if (mostWanted?.counts.want) {
-    embed.addFields({ name: '🔖 Le plus attendu', value: `${mostWanted.post.title} · ${mostWanted.counts.want} envie${mostWanted.counts.want > 1 ? 's' : ''}`, inline: true });
+    const n = mostWanted.counts.want;
+    embed.fields.push({ name: '🔖 Le plus attendu', value: `${mostWanted.post.title} · ${n} envie${n > 1 ? 's' : ''}`, inline: true });
   }
   if (mostDiscussed?.threadMessages) {
-    embed.addFields({ name: '💬 Le plus discuté', value: `${mostDiscussed.post.title} · ${mostDiscussed.threadMessages} msg`, inline: true });
+    embed.fields.push({ name: '💬 Le plus discuté', value: `${mostDiscussed.post.title} · ${mostDiscussed.threadMessages} msg`, inline: true });
   }
   return embed;
 }

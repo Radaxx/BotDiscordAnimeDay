@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { openDb } from '../src/db.js';
+import { createDb } from '../src/db.js';
+import { fakeD1 } from './fake-d1.js';
 import {
   bar,
   buildAnimeEmbed,
@@ -36,7 +37,7 @@ const frieren = {
 };
 
 test('la fiche reprend les infos du design A', () => {
-  const e = buildAnimeEmbed(frieren, 142).toJSON();
+  const e = buildAnimeEmbed(frieren, 142);
   assert.equal(e.title, "Frieren: Beyond Journey's End");
   assert.equal(e.author.name, 'Anime du jour #142');
   assert.equal(e.color, 0x6f9fbf);
@@ -54,7 +55,7 @@ test('la fiche reprend les infos du design A', () => {
 });
 
 test('sans bannière, la couverture sert d’image', () => {
-  const e = buildAnimeEmbed({ ...frieren, bannerImage: null, coverImage: { extraLarge: 'https://example.org/x.jpg', color: null } }, 1).toJSON();
+  const e = buildAnimeEmbed({ ...frieren, bannerImage: null, coverImage: { extraLarge: 'https://example.org/x.jpg', color: null } }, 1);
   assert.equal(e.image.url, 'https://example.org/x.jpg');
   assert.equal(e.thumbnail, undefined);
   assert.equal(e.color, 0xc2306b);
@@ -77,7 +78,7 @@ test('en-tête du jour en français', () => {
 });
 
 test('boutons : 2 + 3 (dont lien AniList) avec compteurs', () => {
-  const rows = buildVoteRows(7, { liked: 14, disliked: 2, want: 9, skip: 1 }, 'https://anilist.co/anime/1').map((r) => r.toJSON());
+  const rows = buildVoteRows(7, { liked: 14, disliked: 2, want: 9, skip: 1 }, 'https://anilist.co/anime/1');
   assert.equal(rows.length, 2);
   assert.deepEqual(rows[0].components.map((c) => c.custom_id), ['vote:7:liked', 'vote:7:disliked']);
   assert.equal(rows[0].components[0].label, 'Vu, aimé · 14');
@@ -90,18 +91,19 @@ test('nom de fil limité à 100 caractères', () => {
   assert.match(buildThreadStarter('Frieren', () => 0), /Frieren[\s\S]*personnage[\s\S]*Spoilers/);
 });
 
-test('votes : un seul par membre, modifiable et annulable', () => {
-  const db = openDb(':memory:');
-  const id = db.createPost({ anilistId: 1, title: 'Test' });
-  db.setVote(id, 'u1', 'liked');
-  db.setVote(id, 'u2', 'want');
-  db.setVote(id, 'u1', 'disliked');
-  assert.deepEqual(db.counts(id), { liked: 0, disliked: 1, want: 1, skip: 0 });
-  assert.equal(db.removeVote(id, 'u1'), true);
-  assert.equal(db.removeVote(id, 'u1'), false);
-  assert.deepEqual(db.counts(id), { liked: 0, disliked: 0, want: 1, skip: 0 });
-  assert.deepEqual(db.watchlist('u2').map((p) => p.title), ['Test']);
-  assert.ok(db.postedAnilistIds().has(1));
+test('votes : un seul par membre, modifiable et annulable', async () => {
+  const db = createDb(fakeD1());
+  await db.setup();
+  const id = await db.createPost({ anilistId: 1, title: 'Test' });
+  await db.setVote(id, 'u1', 'liked');
+  await db.setVote(id, 'u2', 'want');
+  await db.setVote(id, 'u1', 'disliked');
+  assert.deepEqual(await db.counts(id), { liked: 0, disliked: 1, want: 1, skip: 0 });
+  assert.equal(await db.removeVote(id, 'u1'), true);
+  assert.equal(await db.removeVote(id, 'u1'), false);
+  assert.deepEqual(await db.counts(id), { liked: 0, disliked: 0, want: 1, skip: 0 });
+  assert.deepEqual((await db.watchlist('u2')).map((p) => p.title), ['Test']);
+  assert.ok((await db.postedAnilistIds()).has(1));
 });
 
 test('récap : % aimé parmi ceux qui ont vu', () => {
@@ -114,7 +116,7 @@ test('récap : % aimé parmi ceux qui ont vu', () => {
       { post: { id: 2, title: 'Cowboy Bebop', channel_id: 'c', message_id: 'n' }, counts: { liked: 19, disliked: 1, want: 2, skip: 0 }, threadMessages: 41 },
     ],
     { from: new Date('2026-11-09T12:00:00Z'), to: new Date('2026-11-15T12:00:00Z'), voters: 47, timeZone: 'Europe/Paris', guildId: 'g' },
-  ).toJSON();
+  );
   assert.equal(e.title, '🏆 Récap de la semaine · 9 novembre → 15 novembre');
   assert.match(e.description, /88 %.*Frieren/);
   assert.match(e.description, /discord\.com\/channels\/g\/c\/m/);
