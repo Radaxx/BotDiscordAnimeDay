@@ -17,14 +17,25 @@ const SOURCES = {
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function get(path, params = {}) {
+async function get(path, params = {}, { timeout = 8000 } = {}) {
   const url = new URL(ENDPOINT + path);
   for (const [k, v] of Object.entries(params)) if (v != null) url.searchParams.set(k, String(v));
   for (let attempt = 0; ; attempt++) {
-    const res = await fetch(url, { headers: { Accept: 'application/json', 'User-Agent': USER_AGENT } });
-    // Jikan limite à 3 requêtes par seconde : on patiente puis on réessaie
-    if ((res.status === 429 || res.status >= 500) && attempt < 2) {
-      await wait(1200 * (attempt + 1));
+    const started = Date.now();
+    let res;
+    try {
+      res = await fetch(url, { headers: { Accept: 'application/json', 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(timeout) });
+    } catch (err) {
+      console.log(`[jikan] ${url.pathname}${url.search} → ${err.name} après ${Date.now() - started} ms`);
+      if (err.name === 'TimeoutError' || err.name === 'AbortError') {
+        throw new Error(`MyAnimeList (Jikan) ne répond pas (pas de réponse en ${Math.round(timeout / 1000)} s). Réessayez dans un instant.`);
+      }
+      throw err;
+    }
+    console.log(`[jikan] ${url.pathname}${url.search} → ${res.status} en ${Date.now() - started} ms`);
+    // Jikan limite à 3 requêtes par seconde : on patiente une fois puis on réessaie
+    if ((res.status === 429 || res.status >= 500) && attempt < 1) {
+      await wait(1500);
       continue;
     }
     if (res.status === 404) return null;
@@ -87,8 +98,8 @@ export async function getAnimeById(id) {
 }
 
 /** Recherche par titre, les plus suivis d'abord (pour l'autocomplétion). */
-export async function searchAnime(search, { limit = 10 } = {}) {
-  const json = await get('/anime', { q: search, limit, sfw: 'true', order_by: 'members', sort: 'desc' });
+export async function searchAnime(search, { limit = 10, timeout } = {}) {
+  const json = await get('/anime', { q: search, limit, sfw: 'true', order_by: 'members', sort: 'desc' }, { timeout });
   return (json?.data ?? []).filter((a) => !isAdult(a)).map(normalize);
 }
 
@@ -100,7 +111,7 @@ export async function pickRandomAnime({ excludeIds = new Set(), minScore = 7, po
   const pages = Math.max(1, Math.ceil(poolSize / PER_PAGE));
   const tried = new Set();
 
-  for (let attempt = 0; attempt < 8 && tried.size < pages; attempt++) {
+  for (let attempt = 0; attempt < 3 && tried.size < pages; attempt++) {
     let page;
     do page = 1 + Math.floor(Math.random() * pages);
     while (tried.has(page));

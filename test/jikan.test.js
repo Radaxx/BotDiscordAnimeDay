@@ -77,3 +77,11 @@ test('limite de débit : nouvelle tentative après un 429', async () => {
   assert.equal((await getAnimeById(7)).id, 7);
   assert.equal(n, 2);
 });
+
+test('Jikan muet : erreur claire au lieu d’attendre indéfiniment', async () => {
+  globalThis.fetch = async (url, opts) => {
+    assert.ok(opts.signal, 'un délai maximum est fixé');
+    throw new DOMException('timed out', 'TimeoutError');
+  };
+  await assert.rejects(getAnimeById(1), /ne répond pas/);
+});

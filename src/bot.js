@@ -168,7 +168,7 @@ export function createBot({ config, db, discord }) {
     // Jikan exige au moins 3 caractères
     if (typed.length >= 3) {
       try {
-        const [results, posted] = await Promise.all([searchAnime(typed, { limit: 10 }), db.postedAnimeIds()]);
+        const [results, posted] = await Promise.all([searchAnime(typed, { limit: 10, timeout: 2500 }), db.postedAnimeIds()]);
         choices = results.map((m) => ({ name: autocompleteLabel(m, posted.has(m.id)), value: String(m.id) }));
       } catch (err) {
         console.error('[autocomplete]', err.message);
@@ -178,9 +178,16 @@ export function createBot({ config, db, discord }) {
   }
 
   // Les commandes d'admin peuvent dépasser 3 s : réponse différée puis mise à jour
+  // Cloudflare annule les tâches de fond après 30 s : on répond toujours avant
+  const DEFERRED_DEADLINE_MS = 25000;
   function deferred(interaction, ctx, work) {
+    let timer;
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('la source des fiches met trop de temps à répondre. Réessayez dans un instant.')), DEFERRED_DEADLINE_MS);
+    });
     ctx.waitUntil(
-      work()
+      Promise.race([work(), deadline])
+        .finally(() => clearTimeout(timer))
         .then((content) => discord.editOriginal(interaction.application_id, interaction.token, { content }))
         .catch((err) => {
           console.error('[commande]', err);
