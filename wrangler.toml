@@ -1,0 +1,32 @@
+name = "anime-du-jour"
+main = "src/worker.js"
+compatibility_date = "2026-12-01"
+
+# Le Worker se réveille toutes les heures (heure UTC) et décide lui-même,
+# selon l'heure de TIMEZONE, s'il doit poster l'anime du jour ou le récap.
+[triggers]
+crons = ["0 * * * *"]
+
+[observability]
+enabled = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "anime-du-jour"
+# Remplacez par l'identifiant de votre base D1 (voir README)
+database_id = "REMPLACER_PAR_L_ID_DE_VOTRE_BASE_D1"
+
+[vars]
+DISCORD_APPLICATION_ID = ""
+DISCORD_GUILD_ID = ""
+DISCORD_CHANNEL_ID = "1572722969455763507"
+TIMEZONE = "Europe/Paris"
+DAILY_HOUR = "10"
+# 0 = dimanche … 6 = samedi
+RECAP_WEEKDAY = "0"
+RECAP_HOUR = "20"
+MIN_SCORE = "70"
+POOL_SIZE = "1000"
+
+# Secrets (jamais dans ce fichier) : DISCORD_TOKEN et DISCORD_PUBLIC_KEY,
+# à ajouter dans le tableau de bord Cloudflare ou avec « npx wrangler secret put ».

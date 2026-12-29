@@ -1,24 +1,34 @@
-import 'dotenv/config';
+// Configuration lue dans les variables et secrets du Worker (voir wrangler.toml)
+const REQUIRED = ['DISCORD_TOKEN', 'DISCORD_PUBLIC_KEY', 'DISCORD_APPLICATION_ID', 'DISCORD_GUILD_ID', 'DISCORD_CHANNEL_ID'];
 
-function required(name) {
-  const value = process.env[name];
-  if (!value) {
-    throw new Error(`Variable d'environnement manquante : ${name} (voir .env.example)`);
-  }
-  return value;
+export function readConfig(env) {
+  const missing = REQUIRED.filter((k) => !env[k]);
+  if (missing.length) throw new Error(`Configuration manquante : ${missing.join(', ')}`);
+  if (!env.DB) throw new Error('Base D1 non liée : ajoutez le binding « DB » (voir wrangler.toml)');
+  return {
+    token: env.DISCORD_TOKEN,
+    publicKey: env.DISCORD_PUBLIC_KEY,
+    applicationId: env.DISCORD_APPLICATION_ID,
+    guildId: env.DISCORD_GUILD_ID,
+    channelId: env.DISCORD_CHANNEL_ID,
+    timezone: env.TIMEZONE || 'Europe/Paris',
+    dailyHour: Number(env.DAILY_HOUR ?? 10),
+    // 0 = dimanche … 6 = samedi
+    recapWeekday: Number(env.RECAP_WEEKDAY ?? 0),
+    recapHour: Number(env.RECAP_HOUR ?? 20),
+    minScore: Number(env.MIN_SCORE ?? 70),
+    poolSize: Number(env.POOL_SIZE ?? 1000),
+  };
 }
 
-export const config = {
-  token: required('DISCORD_TOKEN'),
-  clientId: required('DISCORD_CLIENT_ID'),
-  guildId: required('DISCORD_GUILD_ID'),
-  channelId: required('DISCORD_CHANNEL_ID'),
-  timezone: process.env.TIMEZONE || 'Europe/Paris',
-  // Format cron : minute heure jour mois jour-de-semaine
-  dailyCron: process.env.DAILY_CRON || '0 10 * * *',
-  recapCron: process.env.RECAP_CRON || '0 20 * * 0',
-  dbPath: process.env.DB_PATH || './data/anime-du-jour.db',
-  // Seuils pour le tirage AniList
-  minScore: Number(process.env.MIN_SCORE || 70),
-  poolSize: Number(process.env.POOL_SIZE || 1000),
-};
+const WEEKDAYS = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+
+// Heure et jour locaux (fuseau du serveur Discord) d'un instant donné
+export function localTime(date, timeZone) {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'short', hour: 'numeric', hourCycle: 'h23' })
+      .formatToParts(date)
+      .map((p) => [p.type, p.value]),
+  );
+  return { hour: Number(parts.hour), weekday: WEEKDAYS[parts.weekday] };
+}
